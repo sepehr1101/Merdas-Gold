@@ -82,7 +82,7 @@
                                 <label class="social-username">
                                     <span class="visually-hidden">نام کاربری @network.DisplayName</span>
                                     <span aria-hidden="true">@@</span>
-                                    <input name="Items[@index].Username" value="@network.Username" maxlength="100" dir="ltr" aria-label="نام کاربری @network.DisplayName" />
+                                    <input name="Items[@index].Username" value="@network.Username" maxlength="@(network.Key == "bale" ? 101 : 100)" dir="ltr" />
                                 </label>
                                 <label class="check social-status">
                                     <input type="checkbox" name="Items[@index].IsActive" value="true" checked="@network.IsActive" />
@@ -94,6 +94,43 @@
                     </div>
                     <SaveButton Text="ذخیره شبکه‌های اجتماعی" />
                 </form>
+                @if (_data.Bale is { } bale)
+                {
+                    <CardTitle Icon="@Icons.Material.Outlined.Send" Title="ارسال تصویر نرخ‌ها به بله" />
+                    <form method="post" action="/account/store/social-networks/bale" data-enhance="false">
+                        <AntiforgeryToken />
+                        <input type="hidden" name="RowVersion" value="@bale.RowVersion" />
+                        <div class="form-grid">
+                            <Field Label="شناسه کانال مقصد">
+                                <input name="Channel" value="@bale.Channel" maxlength="101" dir="ltr" aria-label="شناسه کانال مقصد" required />
+                            </Field>
+                            <Field Label="توکن بازو">
+                                <input name="BotToken" type="password" dir="ltr" maxlength="256" aria-label="توکن بازو" autocomplete="new-password" />
+                                <small>@(bale.HasToken ? "توکن ذخیره شده است. برای حفظ آن، این فیلد را خالی بگذارید." : "توکن دریافتی از بازوی ساخت ربات بله را وارد کنید.")</small>
+                            </Field>
+                            <div class="field full">
+                                <label for="bale-send-times">ساعت‌های ارسال روزانه</label>
+                                <textarea id="bale-send-times" name="SendTimes" dir="ltr" rows="3" maxlength="12000"
+                                          aria-describedby="bale-send-times-help" required>@bale.SendTimes</textarea>
+                                <small id="bale-send-times-help">به وقت تهران. هر ساعت را در یک خط بنویسید، مانند ۰۹:۳۰ یا ۱۸:۰۰.</small>
+                            </div>
+                            @if (bale.HasToken)
+                            {
+                                <label class="check">
+                                    <input type="checkbox" name="RemoveToken" value="true" />
+                                    <span>حذف توکن ذخیره‌شده در پنل</span>
+                                </label>
+                            }
+                        </div>
+                        <SaveButton Text="ذخیره تنظیمات ارسال به بله" />
+                    </form>
+                    <form method="post" action="/account/store/social-networks/bale-test" data-enhance="false">
+                        <AntiforgeryToken />
+                        <p>ارسال آزمایشی از تنظیمات ذخیره‌شده استفاده می‌کند.</p>
+                        <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Outlined"
+                                   name="confirm" value="send">ارسال تصویر آزمایشی به بله</MudButton>
+                    </form>
+                }
             </article>
 
             <article class="store-card">

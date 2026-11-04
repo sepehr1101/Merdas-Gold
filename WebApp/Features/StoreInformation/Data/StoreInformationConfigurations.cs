@@ -113,6 +113,7 @@ public sealed class StoreSocialNetworkConfiguration : IEntityTypeConfiguration<S
         builder.Property(item => item.DisplayName).HasMaxLength(50).IsRequired();
         builder.Property(item => item.Username).HasMaxLength(100).IsRequired();
         builder.Property(item => item.BaseUrl).HasMaxLength(300).IsRequired();
+        builder.Property(item => item.BaleChannel).HasMaxLength(100);
         builder.Property(item => item.RowVersion).IsRowVersion();
         builder.HasIndex(item => item.Key).IsUnique();
         builder.HasIndex(item => item.DisplayOrder).IsUnique();

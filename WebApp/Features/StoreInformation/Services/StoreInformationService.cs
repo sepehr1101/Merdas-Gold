@@ -1,13 +1,17 @@
 using MerdasGold.Features.OperationLogs.Entities;
 using MerdasGold.Features.Persistence;
+using MerdasGold.Features.Pricing.Services;
 using MerdasGold.Features.StoreInformation.Entities;
 using MerdasGold.Features.StoreInformation.Models;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 
 namespace MerdasGold.Features.StoreInformation.Services;
 
-public sealed class StoreInformationService(IDbContextFactory<MerdasGoldDbContext> dbContextFactory)
+public sealed class StoreInformationService(IDbContextFactory<MerdasGoldDbContext> dbContextFactory, IDataProtectionProvider protection)
 {
+    public const string BaleTokenPurpose = "MerdasGold.BaleBotToken.v1";
+
     public async Task<StoreInformationPageModel> GetAsync(CancellationToken cancellationToken = default)
     {
         await using var db = await dbContextFactory.CreateDbContextAsync(cancellationToken);
@@ -16,9 +20,13 @@ public sealed class StoreInformationService(IDbContextFactory<MerdasGoldDbContex
         var hours = await db.Set<StoreWorkingHour>().AsNoTracking().OrderBy(x => x.DayOrder).ToListAsync(cancellationToken);
         var location = await db.Set<StoreLocation>().AsNoTracking().SingleAsync(x => x.Id == 1, cancellationToken);
         var socialNetworks = await db.Set<StoreSocialNetwork>().AsNoTracking().OrderBy(x => x.DisplayOrder).ToListAsync(cancellationToken);
+        var bale = socialNetworks.SingleOrDefault(x => x.Key == "bale");
 
         return new StoreInformationPageModel
         {
+            Bale = bale is null ? null : new(bale.BaleChannel ?? bale.Username,
+                bale.ProtectedBaleToken is not null, Convert.ToBase64String(bale.RowVersion),
+                bale.BaleSendTimes ?? BaleSendSchedule.DefaultTimes),
             Profile = new StoreProfileEditModel
             {
                 Name = profile.Name, EnglishName = profile.EnglishName, Tagline = profile.Tagline,
@@ -50,6 +58,25 @@ public sealed class StoreInformationService(IDbContextFactory<MerdasGoldDbContex
                 IsActive = x.IsActive, RowVersion = Convert.ToBase64String(x.RowVersion)
             }).ToList()
         };
+    }
+
+    public async Task<StoreSaveResult> UpdateBaleAsync(BaleSettingsFormModel model, OperationActor actor, CancellationToken ct)
+    {
+        await using var db = await dbContextFactory.CreateDbContextAsync(ct);
+        var bale = await db.StoreSocialNetworks.SingleAsync(x => x.Key == "bale", ct);
+        if (!SetVersion(db, bale, nameof(StoreSocialNetwork.RowVersion), model.RowVersion))
+            return StoreSaveResult.Conflict;
+
+        bale.BaleChannel = model.Channel;
+        bale.BaleSendTimes = model.SendTimes;
+        if (model.RemoveToken) bale.ProtectedBaleToken = null;
+        else if (!string.IsNullOrEmpty(model.BotToken))
+            bale.ProtectedBaleToken = protection.CreateProtector(BaleTokenPurpose).Protect(model.BotToken);
+        if (db.Entry(bale).State == EntityState.Unchanged) return StoreSaveResult.NoChanges;
+
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        AddLog(db, actor, "ویرایش تنظیمات ارسال تصویر نرخ‌ها به بله");
+        return await SaveAsync(db, tx, bale, ct);
     }
 
     public async Task<IReadOnlyList<StorefrontSocialLinkModel>> GetActiveSocialLinksAsync(CancellationToken cancellationToken = default)

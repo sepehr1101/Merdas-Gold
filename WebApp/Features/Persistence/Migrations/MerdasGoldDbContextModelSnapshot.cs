@@ -2476,6 +2476,13 @@ namespace MerdasGold.Features.Persistence.Migrations
                     b.Property<int>("Id")
                         .HasColumnType("int");
 
+                    b.Property<string>("BaleChannel")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("BaleSendTimes")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<string>("BaseUrl")
                         .IsRequired()
                         .HasMaxLength(300)
@@ -2496,6 +2503,9 @@ namespace MerdasGold.Features.Persistence.Migrations
                         .IsRequired()
                         .HasMaxLength(30)
                         .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("ProtectedBaleToken")
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<byte[]>("RowVersion")
                         .IsConcurrencyToken()

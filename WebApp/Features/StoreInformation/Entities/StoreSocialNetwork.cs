@@ -9,5 +9,8 @@ public sealed class StoreSocialNetwork
     public string BaseUrl { get; set; } = string.Empty;
     public int DisplayOrder { get; set; }
     public bool IsActive { get; set; } = true;
+    public string? BaleChannel { get; set; }
+    public string? ProtectedBaleToken { get; set; }
+    public string? BaleSendTimes { get; set; }
     public byte[] RowVersion { get; set; } = [];
 }

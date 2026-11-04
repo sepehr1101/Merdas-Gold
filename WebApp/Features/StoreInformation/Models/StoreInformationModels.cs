@@ -9,6 +9,18 @@ public sealed class StoreInformationPageModel
     public IReadOnlyList<WorkingHourEditModel> WorkingHours { get; init; } = [];
     public StoreLocationEditModel Location { get; init; } = new();
     public IReadOnlyList<SocialNetworkEditModel> SocialNetworks { get; init; } = [];
+    public BaleSettingsModel? Bale { get; init; }
+}
+
+public sealed record BaleSettingsModel(string Channel, bool HasToken, string RowVersion, string SendTimes);
+
+public sealed class BaleSettingsFormModel
+{
+    public string Channel { get; set; } = "";
+    public string SendTimes { get; set; } = "";
+    public string? BotToken { get; set; }
+    public bool RemoveToken { get; set; }
+    public string RowVersion { get; set; } = "";
 }
 
 public class StoreProfileEditModel

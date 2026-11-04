@@ -1,5 +1,6 @@
 using MerdasGold.Features.Authentication.Data;
 using MerdasGold.Features.Authentication.Entities;
+using MerdasGold.Features.Pricing.Services;
 using MerdasGold.Features.StoreInformation.Models;
 using MerdasGold.Features.StoreInformation.Services;
 using Microsoft.AspNetCore.Identity;
@@ -20,6 +21,8 @@ public static class StoreInformationEndpoints
         admin.MapPost("/working-hours", UpdateWorkingHoursAsync);
         admin.MapPost("/location", UpdateLocationAsync);
         admin.MapPost("/social-networks", UpdateSocialNetworksAsync);
+        admin.MapPost("/social-networks/bale", UpdateBaleAsync);
+        admin.MapPost("/social-networks/bale-test", SendBaleTestAsync);
         endpoints.MapGet("/store-assets/{asset}", GetAssetAsync);
         return endpoints;
     }
@@ -61,11 +64,42 @@ public static class StoreInformationEndpoints
 
     private static async Task<IResult> UpdateSocialNetworksAsync([FromForm] SocialNetworksFormModel model, HttpContext context, UserManager<ApplicationUser> users, StoreInformationService service)
     {
+        foreach (var item in model.Items)
+            if (item.Key == "bale" && item.Username.StartsWith('@')) item.Username = item.Username[1..];
         if (model.Items.Count != 5 || model.Items.Select(x => x.Id).Distinct().Count() != 5 ||
             model.Items.Any(x => x.Username.Length > 100 || x.Username.Any(ch => !(char.IsAsciiLetterOrDigit(ch) || ch is '_' or '.' or '-'))))
             return RedirectError("social-invalid");
         var actor = await GetActorAsync(context, users); if (actor is null) return Results.LocalRedirect("/login");
         return Redirect(await service.UpdateSocialNetworksAsync(model, actor, context.RequestAborted), "social-networks");
+    }
+
+    private static async Task<IResult> SendBaleTestAsync([FromForm] string confirm, BaleRatePublisher publisher, CancellationToken ct)
+    {
+        if (confirm != "send") return RedirectError("invalid");
+        var result = await publisher.PublishAsync(slotUtc: null, ct);
+        return result == "bale-sent"
+            ? Results.LocalRedirect("/admin/settings/store?status=bale-sent")
+            : RedirectError(result);
+    }
+
+    private static async Task<IResult> UpdateBaleAsync([FromForm] BaleSettingsFormModel model,
+        HttpContext context, UserManager<ApplicationUser> users, StoreInformationService service)
+    {
+        model.Channel = model.Channel.Trim();
+        if (model.Channel.StartsWith('@')) model.Channel = model.Channel[1..];
+        if (model.Channel.Length is 0 or > 100 || model.Channel.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '_'))
+            return RedirectError("bale-channel");
+
+        if (!BaleSendSchedule.TryParse(model.SendTimes, out var times)) return RedirectError("bale-times");
+        model.SendTimes = BaleSendSchedule.Format(times);
+
+        model.BotToken = model.BotToken?.Trim();
+        if (!string.IsNullOrEmpty(model.BotToken) && (model.RemoveToken || model.BotToken.Length > 256
+            || model.BotToken.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not (':' or '_' or '-'))))
+            return RedirectError("bale-token-invalid");
+        var actor = await GetActorAsync(context, users);
+        if (actor is null) return Results.LocalRedirect("/login");
+        return Redirect(await service.UpdateBaleAsync(model, actor, context.RequestAborted), "bale-settings");
     }
 
     private static async Task<IResult> GetAssetAsync(string asset, StoreInformationService service, CancellationToken ct)

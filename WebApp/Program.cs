@@ -140,6 +140,14 @@ builder.Services.AddSingleton<GoldRateService>();
 builder.Services.AddScoped<ProductQuoteService>();
 builder.Services.AddScoped<PricingAdminService>();
 builder.Services.AddHostedService<GoldRateWorker>();
+builder.Services.AddSingleton<BaleRatePublisher>();
+builder.Services.AddHostedService<BaleRateWorker>();
+builder.Services.AddHttpClient("bale-rates", client =>
+{
+    client.BaseAddress = new Uri("https://tapi.bale.ai/");
+    client.Timeout = TimeSpan.FromSeconds(25);
+}).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+    .RemoveAllLoggers();
 builder.Services.AddSingleton<ErrorJournal>();
 builder.Services.AddSingleton<ILoggerProvider, CircuitErrorLoggerProvider>();
 builder.Services.AddHostedService<ErrorJournalWorker>();
