@@ -11,6 +11,7 @@ using Xunit;
 
 namespace MerdasGold.Tests;
 
+[Trait("Category", "Database")]
 public sealed class MarketRatePersistenceTests
 {
     [CommerceSqlFact]

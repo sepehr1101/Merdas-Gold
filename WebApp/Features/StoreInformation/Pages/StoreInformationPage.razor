@@ -131,6 +131,45 @@
                                    name="confirm" value="send">ارسال تصویر آزمایشی به بله</MudButton>
                     </form>
                 }
+                @if (_data.Eitaa is { } eitaa)
+                {
+                    <CardTitle Icon="@Icons.Material.Outlined.Send" Title="ارسال تصویر نرخ‌ها به ایتا" />
+                    <form method="post" action="/account/store/social-networks/eitaa" data-enhance="false">
+                        <AntiforgeryToken />
+                        <input type="hidden" name="RowVersion" value="@eitaa.RowVersion" />
+                        <p>کانال را در ایتایار ثبت کنید و برنامهٔ @@sender را با دسترسی ارسال به آن اضافه کنید.</p>
+                        <div class="form-grid">
+                            <label class="check"><input type="checkbox" name="Enabled" value="true" checked="@eitaa.Enabled" /><span>فعال‌سازی ارسال زمان‌بندی‌شده به ایتا</span></label>
+                            <Field Label="آدرس یا شناسه کانال ایتا">
+                                <input name="Channel" value="@eitaa.Channel" placeholder="https://eitaa.com/your_channel" maxlength="300" dir="ltr" aria-label="آدرس یا شناسه کانال ایتا" required />
+                            </Field>
+                            <Field Label="توکن ایتایار">
+                                <input name="BotToken" type="password" dir="ltr" maxlength="256" aria-label="توکن ایتایار" autocomplete="new-password" />
+                                <small>@(eitaa.HasToken ? "توکن ذخیره شده است. برای حفظ آن، این فیلد را خالی بگذارید." : "توکن API دریافت‌شده از eitaayar.ir را وارد کنید.")</small>
+                            </Field>
+                            <div class="field full">
+                                <label for="eitaa-send-times">ساعت‌های ارسال روزانه</label>
+                                <textarea id="eitaa-send-times" name="SendTimes" dir="ltr" rows="3" maxlength="12000"
+                                          aria-describedby="eitaa-send-times-help" required>@eitaa.SendTimes</textarea>
+                                <small id="eitaa-send-times-help">به وقت تهران. هر ساعت را در یک خط بنویسید، مانند ۰۹:۳۰ یا ۱۸:۰۰.</small>
+                            </div>
+                            @if (eitaa.HasToken)
+                            {
+                                <label class="check">
+                                    <input type="checkbox" name="RemoveToken" value="true" />
+                                    <span>حذف توکن ذخیره‌شده در پنل</span>
+                                </label>
+                            }
+                        </div>
+                        <SaveButton Text="ذخیره تنظیمات ارسال به ایتا" />
+                    </form>
+                    <form method="post" action="/account/store/social-networks/eitaa-test" data-enhance="false">
+                        <AntiforgeryToken />
+                        <p>ارسال آزمایشی از تنظیمات ذخیره‌شده استفاده می‌کند.</p>
+                        <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Outlined"
+                                   name="confirm" value="send">ارسال تصویر آزمایشی به ایتا</MudButton>
+                    </form>
+                }
             </article>
 
             <article class="store-card">

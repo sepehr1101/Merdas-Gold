@@ -107,6 +107,9 @@ public sealed class StorefrontCatalogService(IDbContextFactory<MerdasGoldDbConte
     public Task<MerdasGold.Features.Pricing.Services.ProductPriceQuote?> QuoteAsync(int variantId, CancellationToken ct = default)
         => quotes.CreateDisplayAsync(variantId, DateTime.UtcNow, ct);
 
+    public Task<MerdasGold.Features.Pricing.Services.ProductPriceQuote?> CartQuoteAsync(int variantId, CancellationToken ct = default)
+        => quotes.CreateAsync(variantId, DateTime.UtcNow, ct);
+
     public Task<MerdasGold.Features.Pricing.Services.ProductPriceQuote?> PreviewQuoteAsync(int variantId, CancellationToken ct = default)
         => quotes.CreatePreviewAsync(variantId, DateTime.UtcNow, ct);
 

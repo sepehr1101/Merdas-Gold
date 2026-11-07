@@ -102,9 +102,39 @@
             </section><label class="customer-form">توضیحات سفارش (اختیاری)<textarea @bind="_note" maxlength="500" rows="3"></textarea></label>
             <p class="customer-help">اعتبار قیمت تا @OrderFlow.DateLabel(_review.ExpiresUtc). در صورت تغییر، قیمت جدید را دوباره تأیید می‌کنید.</p>
             <p class="customer-notice">با ثبت درخواست، قطعات برای بررسی فروشگاه ۳۰ دقیقه رزرو می‌شوند. این مرحله پرداخت اینترنتی ندارد.</p>
-            <label class="customer-check"><input type="checkbox" @bind="_accepted" disabled="@_busy" />قیمت، مشخصات تحویل و شرایط رزرو را تأیید می‌کنم.</label>
-            <div class="checkout-total"><div class="cart-checkout-total"><span>جمع قطعات</span><strong>@_review.Total.ToString("N0") تومان</strong></div></div><div class="checkout-navigation"><button type="button" class="checkout-back" disabled="@_busy" @onclick="() => GoToStep(2)"><CheckoutIcon Name="back" />بازگشت</button><button class="storefront-action" disabled="@(_busy || !_accepted)" @onclick="PlaceAsync">@(_busy ? "در حال ثبت…" : "ثبت نهایی درخواست")</button></div>
-            <div class="customer-actions"><button class="customer-link" disabled="@_busy" @onclick="ReviewAsync">به‌روزرسانی قیمت</button><a class="customer-link" href="/cart">ویرایش سبد</a></div>
+            <div role="status">
+                @if (!_requiresPriceReview && _previousTotal is { } previous)
+                {
+                    var difference = _review.Total - previous;
+                    <div class="customer-notice">
+                        <strong>قیمت را دوباره تأیید کنید</strong>
+                        <div>مبلغ قبلی @previous.ToString("N0") تومان</div>
+                        <div>مبلغ جدید @_review.Total.ToString("N0") تومان</div>
+                        <div>@(difference > 0 ? "افزایش" : "کاهش") @Math.Abs(difference).ToString("N0") تومان</div>
+                    </div>
+                }
+                else if (!_requiresPriceReview && _priceRefreshed)
+                {
+                    <p class="customer-notice">قیمت دوباره بررسی شد. برای ثبت درخواست آن را تأیید کنید.</p>
+                }
+            </div>
+            <label class="customer-check"><input type="checkbox" @bind="_accepted" disabled="@(_busy || _requiresPriceReview)" />قیمت، مشخصات تحویل و شرایط رزرو را تأیید می‌کنم.</label>
+            <div class="checkout-total"><div class="cart-checkout-total"><span>@(_requiresPriceReview ? "جمع قبلی قطعات" : "جمع قطعات")</span><strong>@_review.Total.ToString("N0") تومان</strong></div></div>
+            <div class="checkout-navigation">
+                <button type="button" class="checkout-back" disabled="@_busy" @onclick="() => GoToStep(2)"><CheckoutIcon Name="back" />بازگشت</button>
+                @if (_requiresPriceReview)
+                {
+                    <button class="storefront-action" disabled="@_busy" @onclick="ReviewAsync">دریافت دوباره قیمت</button>
+                }
+                else
+                {
+                    <button class="storefront-action" disabled="@(_busy || !_accepted)" @onclick="PlaceAsync">@(_busy ? "در حال بررسی…" : "ثبت نهایی درخواست")</button>
+                }
+            </div>
+            <div class="customer-actions">
+                @if (!_requiresPriceReview) { <button class="customer-link" disabled="@_busy" @onclick="ReviewAsync">به‌روزرسانی قیمت</button> }
+                <a class="customer-link" href="/cart">ویرایش سبد</a>
+            </div>
         </div>
     }
 </section>
@@ -117,6 +147,8 @@
     private List<CustomerAddress> _addresses = [];
     private CustomerAddress? _edit;
     private CheckoutReview? _review;
+    private decimal? _previousTotal;
+    private bool _requiresPriceReview, _priceRefreshed;
     private int _address, _step = 1;
     private int? _delete;
     private DeliveryMethod _delivery;
@@ -130,7 +162,7 @@
     {
         _delivery = Delivery == "shipping" ? DeliveryMethod.CoordinatedDelivery : DeliveryMethod.Pickup;
         _step = Delivery is "pickup" or "shipping" ? 2 : 1;
-        _review = null; _accepted = false;
+        ResetReview();
     }
     protected override async Task OnAfterRenderAsync(bool first)
     {
@@ -163,7 +195,14 @@
     private void GoToStep(int step)
     {
         _step = step; _accepted = false; _error = null;
+        if (step < 3) ResetReview();
         _focusHeading = step != 2 || _delivery == DeliveryMethod.Pickup || _edit is null;
+    }
+    private void ResetReview()
+    {
+        _review = null;
+        _previousTotal = null;
+        _accepted = _requiresPriceReview = _priceRefreshed = false;
     }
     private void NewAddress() { _edit = new() { Mobile = _mobile, Recipient = _recipient }; _delete = null; }
     private void CancelAddress() { _edit = null; }
@@ -203,20 +242,40 @@
         _busy = true;
         try
         {
-            _review = await Orders.ReviewAsync(Basket.CartItems.Select(x => new CheckoutItem(x.VariantId, x.Quantity)));
+            await UpdateReviewAsync();
             GoToStep(3);
         }
-        catch (Exception ex) { ShowFailure(ex, "بررسی سفارش ممکن نشد؛ دوباره تلاش کنید."); }
+        catch (Exception ex)
+        {
+            _requiresPriceReview = _review is not null;
+            ShowFailure(ex, "بررسی سفارش ممکن نشد؛ دوباره تلاش کنید.");
+        }
         finally { _busy = false; }
+    }
+    private async Task UpdateReviewAsync()
+    {
+        var updated = await Orders.ReviewAsync(Basket.CartItems.Select(x => new CheckoutItem(x.VariantId, x.Quantity)));
+        _priceRefreshed = _review is not null;
+        _previousTotal = _review is { } current && updated.Total != current.Total
+            ? current.Total : null;
+        _review = updated;
+        _requiresPriceReview = false;
     }
     private async Task PlaceAsync()
     {
-        if (_busy || !_accepted || _review is null) return;
+        if (_busy || !_accepted || _review is null || _requiresPriceReview) return;
         _busy = true; _error = null; _announcedError = null;
         try
         {
             var id = await Orders.PlaceAsync(_review.Id, _delivery == DeliveryMethod.Pickup ? 0 : _address, _delivery, _note, _recipient);
             await Basket.ClearCartAsync(); Navigation.NavigateTo("/customer/orders/" + id);
+        }
+        catch (CheckoutPriceReviewRequiredException)
+        {
+            _accepted = false;
+            _requiresPriceReview = true;
+            try { await UpdateReviewAsync(); }
+            catch (Exception ex) { ShowFailure(ex, "دریافت قیمت تازه ممکن نشد. دوباره تلاش کنید."); }
         }
         catch (Exception ex) { ShowFailure(ex, "ثبت سفارش ممکن نشد. دوباره تلاش کنید؛ درخواست تکراری ایجاد نمی‌شود."); _accepted = false; }
         finally { _busy = false; }

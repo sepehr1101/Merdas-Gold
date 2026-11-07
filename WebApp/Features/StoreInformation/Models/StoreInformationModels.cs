@@ -10,6 +10,7 @@ public sealed class StoreInformationPageModel
     public StoreLocationEditModel Location { get; init; } = new();
     public IReadOnlyList<SocialNetworkEditModel> SocialNetworks { get; init; } = [];
     public BaleSettingsModel? Bale { get; init; }
+    public EitaaSettingsModel? Eitaa { get; init; }
 }
 
 public sealed record BaleSettingsModel(string Channel, bool HasToken, string RowVersion, string SendTimes);
@@ -20,6 +21,18 @@ public sealed class BaleSettingsFormModel
     public string SendTimes { get; set; } = "";
     public string? BotToken { get; set; }
     public bool RemoveToken { get; set; }
+    public string RowVersion { get; set; } = "";
+}
+
+public sealed record EitaaSettingsModel(string Channel, bool HasToken, string RowVersion, string SendTimes, bool Enabled);
+
+public sealed class EitaaSettingsFormModel
+{
+    public string Channel { get; set; } = "";
+    public string SendTimes { get; set; } = "";
+    public string? BotToken { get; set; }
+    public bool RemoveToken { get; set; }
+    public bool Enabled { get; set; }
     public string RowVersion { get; set; } = "";
 }
 

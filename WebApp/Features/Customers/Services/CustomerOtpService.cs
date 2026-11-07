@@ -3,7 +3,7 @@ using Microsoft.Extensions.Caching.Memory;
 
 namespace MerdasGold.Features.Customers.Services;
 
-// Provider-neutral provisional contract; adapt the implementation when a vendor is selected.
+// OTP transport; the registered implementation uses the panel's sms.ir settings.
 public interface ISmsProviper
 {
     Task Send(string mobile, string message, CancellationToken cancellationToken = default);
@@ -51,7 +51,7 @@ public sealed class CustomerOtpService(IMemoryCache cache, ISmsProviper sms, IHo
             cache.Set("otp-mobile:" + mobile, id, TimeSpan.FromMinutes(3));
             cache.Set("otp:" + id, new Entry(mobile, code, now.AddMinutes(3)), TimeSpan.FromMinutes(3));
         }
-        try { await sms.Send(mobile, $"کد ورود مرداس: {code}", ct); }
+        try { await sms.Send(mobile, $"مرداس گلد\nکد ورود شما: {code}\nاعتبار: ۳ دقیقه", ct); }
         catch { cache.Remove("otp:" + id); throw; }
         return new(id, mobile, sms is MockSmsProvider && environment.IsDevelopment() ? code : null);
     }

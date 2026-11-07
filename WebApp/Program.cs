@@ -27,6 +27,8 @@ using MerdasGold.Features.Customers;
 using MerdasGold.Features.Customers.Services;
 using MerdasGold.Features.Orders.Services;
 using System.Threading.RateLimiting;
+using MerdasGold.Features.Sms.Services;
+using Microsoft.AspNetCore.DataProtection;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -88,7 +90,24 @@ builder.Services.ConfigureApplicationCookie(options =>
 
 builder.Services.AddAuthorization(options => options.AddPolicy("Customer", policy => policy.RequireAuthenticatedUser().RequireClaim(CustomerEndpoints.CustomerClaim)));
 builder.Services.AddSingleton(TimeProvider.System);
-builder.Services.AddSingleton<ISmsProviper, MockSmsProvider>();
+builder.Services.AddSingleton(_ => new SmsSecretStore(DataProtectionProvider.Create(
+    new DirectoryInfo(Path.Combine(builder.Environment.ContentRootPath, "App_Data", "Sms-Keys")), options =>
+    {
+        options.SetApplicationName("MerdasGold.Sms");
+        if (OperatingSystem.IsWindows()) options.ProtectKeysWithDpapi();
+    })));
+builder.Services.AddSingleton<SmsIrGateway>();
+builder.Services.AddSingleton<ISmsProviper, SmsIrProvider>();
+builder.Services.AddScoped<SmsSettingsService>();
+builder.Services.AddScoped<SmsQueueProcessor>();
+builder.Services.AddHostedService<SmsWorker>();
+builder.Services.AddHttpClient("sms-ir", client =>
+{
+    client.BaseAddress = new Uri("https://api.sms.ir/v1/");
+    client.Timeout = TimeSpan.FromSeconds(30);
+    client.MaxResponseContentBufferSize = 65536;
+}).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+    .RemoveAllLoggers();
 builder.Services.AddSingleton<CustomerOtpService>();
 builder.Services.AddScoped<CustomerSession>();
 builder.Services.AddScoped<CustomerAddressService>();
@@ -145,6 +164,15 @@ builder.Services.AddHostedService<BaleRateWorker>();
 builder.Services.AddHttpClient("bale-rates", client =>
 {
     client.BaseAddress = new Uri("https://tapi.bale.ai/");
+    client.Timeout = TimeSpan.FromSeconds(25);
+}).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+    .RemoveAllLoggers();
+builder.Services.AddSingleton<EitaaRateClient>();
+builder.Services.AddSingleton<EitaaRatePublisher>();
+builder.Services.AddHostedService<EitaaRateWorker>();
+builder.Services.AddHttpClient("eitaa-rates", client =>
+{
+    client.BaseAddress = new Uri("https://eitaayar.ir/api/");
     client.Timeout = TimeSpan.FromSeconds(25);
 }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
     .RemoveAllLoggers();

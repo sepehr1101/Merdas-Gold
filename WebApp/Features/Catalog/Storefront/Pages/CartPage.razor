@@ -4,6 +4,7 @@
 @using MerdasGold.Features.Catalog.Services
 @inject StorefrontUiState UiState
 @inject StorefrontCatalogService Catalog
+@inject NavigationManager Navigation
 @inject ILogger<CartPage> Logger
 
 <PageTitle>سبد خرید | مرداس</PageTitle>
@@ -55,6 +56,10 @@
                                     {
                                         <p class="collection-warning">فقط @Persian(info.Variant.Quantity) عدد موجود است؛ تعداد را کم کنید.</p>
                                     }
+                                    else if (info.Price is null)
+                                    {
+                                        <p class="collection-warning">قیمت معتبر این قطعه فعلاً در دسترس نیست.</p>
+                                    }
                                 </div>
                                 <div class="collection-actions">
                                     <strong class="cart-price">@(info?.Price is null ? "—" : $"{info.Price * item.Quantity:N0} تومان")</strong>
@@ -74,15 +79,30 @@
                     </div>
                     <div class="cart-checkout-footer">
                         <div class="cart-checkout-total"><span>جمع @Persian(UiState.CartCount) قطعه</span><strong>@(Total is null ? "در انتظار قیمت‌گذاری" : $"{Total:N0} تومان")</strong></div>
-                        <a class="storefront-action" href="/checkout">ثبت سفارش <span aria-hidden="true">←</span></a>
+                        @if (CanCheckout)
+                        {
+                            <button class="storefront-action" type="button" @onclick="ContinueAsync">ادامه برای ثبت درخواست <span aria-hidden="true">←</span></button>
+                        }
+                        else
+                        {
+                            <button class="storefront-action" type="button" disabled aria-describedby="cart-checkout-blocked">ادامه برای ثبت درخواست</button>
+                        }
                     </div>
                     <div class="cart-checkout-help">
-                        <p>مبلغ بر اساس نرخ طلای بالا محاسبه شده است؛ قیمت نهایی را پیش از ثبت درخواست تأیید می‌کنید.</p>
+                        @if (CanCheckout)
+                        {
+                            <p>قیمت نهایی را پیش از ثبت درخواست تأیید می‌کنید.</p>
+                        }
+                        else
+                        {
+                            <p id="cart-checkout-blocked" role="status">برای ادامه، قیمت و موجودی قطعات را بررسی کنید. می‌توانید تعداد را اصلاح کنید یا قطعهٔ مشکل‌دار را از سبد بردارید.</p>
+                        }
                         @if (_error is not null)
                         {
                             <p role="alert" class="collection-warning">@_error</p>
                         }
                         <button class="customer-link" type="button" disabled="@_loading" @onclick="RefreshAsync">@(_loading ? "در حال بررسی…" : "به‌روزرسانی قیمت و موجودی")</button>
+                        @if (!CanCheckout) { <a class="customer-link" href="/contact">تماس با فروشگاه</a> }
                         <a class="customer-link" href="/#products">ادامه خرید</a>
                     </div>
                 </div>
@@ -99,13 +119,16 @@
     private readonly HashSet<int> _removing = [];
     private ElementReference _cartContent;
     private bool _focusAfterRemoval;
+    private bool CanCheckout => !_loading && _error is null && _removing.Count == 0
+        && UiState.CartCount > 0 && Total is not null;
 
     private decimal? Total
     {
         get
         {
             if (UiState.CartItems.Any(item => !_live.TryGetValue(item.VariantId, out var info)
-                || info.Price is null)) return null;
+                || info.Price is null || info.Variant is not { Available: true } variant
+                || item.Quantity > variant.Quantity)) return null;
             return UiState.CartItems.Sum(item => _live[item.VariantId].Price!.Value * item.Quantity);
         }
     }
@@ -135,7 +158,7 @@
                 var product = await Catalog.ProductAsync(item.Href["/products/".Length..]);
                 var variant = product?.Variants.FirstOrDefault(value => value.Id == item.VariantId);
                 var price = variant?.Available == true
-                    ? (await Catalog.QuoteAsync(variant.Id))?.Breakdown.Total : null;
+                    ? (await Catalog.CartQuoteAsync(variant.Id))?.Breakdown.Total : null;
                 live[item.VariantId] = new(variant, price);
             }
             _live.Clear();
@@ -144,12 +167,20 @@
         catch (Exception exception)
         {
             Logger.LogError(exception, "Unable to refresh cart prices and availability");
-            _error = "دریافت قیمت و موجودی ممکن نشد. دوباره تلاش کنید یا برای بررسی سفارش به مرحله بعد بروید.";
+            _live.Clear();
+            _error = "دریافت قیمت و موجودی ممکن نشد. دوباره تلاش کنید.";
         }
         finally { _loading = false; }
     }
 
     private Task RefreshRateAsync() => !UiState.IsReady || _loading ? Task.CompletedTask : RefreshAsync();
+
+    private async Task ContinueAsync()
+    {
+        if (!CanCheckout) return;
+        await RefreshAsync();
+        if (CanCheckout) Navigation.NavigateTo("/checkout");
+    }
 
     private async Task RemoveAsync(int variantId)
     {
@@ -164,7 +195,8 @@
     private Task ChangeQuantityAsync(CartItem item, int difference)
     {
         if (!_live.TryGetValue(item.VariantId, out var info) || info.Variant is null) return Task.CompletedTask;
-        return UiState.SetQuantityAsync(item.VariantId, item.Quantity + difference, info.Variant.Quantity);
+        var quantity = Math.Min(item.Quantity + difference, info.Variant.Quantity);
+        return UiState.SetQuantityAsync(item.VariantId, quantity, info.Variant.Quantity);
     }
     private void OnShopperChanged() => _ = InvokeAsync(StateHasChanged);
     private static string Persian(int value) => string.Concat(value.ToString().Select(character => (char)('۰' + character - '0')));

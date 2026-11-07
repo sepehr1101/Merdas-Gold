@@ -94,3 +94,16 @@ The eight quotes share the existing server-side `Pr/Get/{Username}/{Password}` p
 The market snapshot is persisted as JSON on the same GoldRates row in the existing scheduled poll (one minute by default). Cache publication happens only after the database save. On a cache miss, including after restart, the storefront loads the latest saved successful Taban Gohar snapshot without contacting the provider. Existing rows have no snapshot and require one successful poll after deploying the PersistMarketRateSnapshot migration. A failed request preserves the last snapshot, with its original source timestamp; quotes older than MaxAgeMinutes are labelled as the last recorded rate. Missing, null, nonnumeric, zero, negative, or out-of-range fields display a dash. No sample prices are used in the storefront. Product pricing and checkout freshness rules are unchanged.
 
 Validation: the documented sample is covered by MarketRateTests, including thousand-toman conversion, field-order independence and incomplete responses. Live provider access must be checked from the production IP allowed by Taban Gohar.
+
+
+## Eitaa market-rate images
+
+In `/admin/settings/store`, use “ارسال تصویر نرخ‌ها به ایتا” to save the channel, Eitaayar API token, daily times (Tehran time), and the schedule enable switch. The channel accepts `https://eitaa.com/your_channel`, `@your_channel`, a username, or the numeric channel ID from Eitaayar. Invitation links and individual post URLs are not channel addresses.
+
+Register the destination channel at https://eitaayar.ir and add `@sender` with permission to publish. Obtain the API token there, save it in the admin form, then use the test-image button. Test delivery uses saved settings and publishes immediately, even when scheduled delivery is disabled. The token is encrypted with ASP.NET Data Protection, never returned to the form, and excluded from HTTP logs. A blank token preserves it; the removal checkbox clears the panel token. `Eitaa:BotToken` is an optional server fallback.
+
+The `AddEitaaDeliverySettings` migration adds independent Eitaa settings. Scheduled delivery starts disabled. Default daily times are 12:00 and 18:00 Tehran time; the worker checks every 30 seconds and considers slots within ten minutes. It uses the same image and rate checks as Bale. `Eitaa:BrowserPath` optionally overrides the rendering browser, falling back to `Bale:BrowserPath` and existing renderer discovery.
+
+Every scheduled attempt reserves its own durable `eitaa-rates:yyyyMMddHHmm` operation-log key before upload. Requests with ambiguous results are not retried automatically, including after restart, to reduce duplicate posts. This prioritizes avoiding duplicates over guaranteed delivery; inspect logs and test manually when needed. Eitaa does not share Bale's slot keys. Delivery uses multipart `file`, `chat_id` (without `@`), and `caption` with `sendFile`, and requires both an HTTP success and JSON `ok: true`.
+
+API reference: https://eitaayar.ir/assets/download/API_eitaayar.ir.pdf

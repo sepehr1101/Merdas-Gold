@@ -23,6 +23,8 @@ public static class StoreInformationEndpoints
         admin.MapPost("/social-networks", UpdateSocialNetworksAsync);
         admin.MapPost("/social-networks/bale", UpdateBaleAsync);
         admin.MapPost("/social-networks/bale-test", SendBaleTestAsync);
+        admin.MapPost("/social-networks/eitaa", UpdateEitaaAsync);
+        admin.MapPost("/social-networks/eitaa-test", SendEitaaTestAsync);
         endpoints.MapGet("/store-assets/{asset}", GetAssetAsync);
         return endpoints;
     }
@@ -100,6 +102,34 @@ public static class StoreInformationEndpoints
         var actor = await GetActorAsync(context, users);
         if (actor is null) return Results.LocalRedirect("/login");
         return Redirect(await service.UpdateBaleAsync(model, actor, context.RequestAborted), "bale-settings");
+    }
+
+    private static async Task<IResult> SendEitaaTestAsync([FromForm] string confirm, EitaaRatePublisher publisher, CancellationToken ct)
+    {
+        if (confirm != "send") return RedirectError("invalid");
+        var result = await publisher.PublishAsync(slotUtc: null, ct);
+        return result == "eitaa-sent"
+            ? Results.LocalRedirect("/admin/settings/store?status=eitaa-sent")
+            : RedirectError(result);
+    }
+
+    private static async Task<IResult> UpdateEitaaAsync([FromForm] EitaaSettingsFormModel model,
+        HttpContext context, UserManager<ApplicationUser> users, StoreInformationService service)
+    {
+        if (!EitaaChannelAddress.TryNormalize(model.Channel, out var channel))
+            return RedirectError("eitaa-channel");
+        model.Channel = channel;
+
+        if (!BaleSendSchedule.TryParse(model.SendTimes, out var times)) return RedirectError("eitaa-times");
+        model.SendTimes = BaleSendSchedule.Format(times);
+
+        model.BotToken = model.BotToken?.Trim();
+        if (!string.IsNullOrEmpty(model.BotToken) && (model.RemoveToken || model.BotToken.Length > 256
+            || model.BotToken.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not (':' or '_' or '-'))))
+            return RedirectError("eitaa-token-invalid");
+        var actor = await GetActorAsync(context, users);
+        if (actor is null) return Results.LocalRedirect("/login");
+        return Redirect(await service.UpdateEitaaAsync(model, actor, context.RequestAborted), "eitaa-settings");
     }
 
     private static async Task<IResult> GetAssetAsync(string asset, StoreInformationService service, CancellationToken ct)

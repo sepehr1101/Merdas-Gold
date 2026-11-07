@@ -114,6 +114,7 @@ public sealed class StoreSocialNetworkConfiguration : IEntityTypeConfiguration<S
         builder.Property(item => item.Username).HasMaxLength(100).IsRequired();
         builder.Property(item => item.BaseUrl).HasMaxLength(300).IsRequired();
         builder.Property(item => item.BaleChannel).HasMaxLength(100);
+        builder.Property(item => item.EitaaChannel).HasMaxLength(100);
         builder.Property(item => item.RowVersion).IsRowVersion();
         builder.HasIndex(item => item.Key).IsUnique();
         builder.HasIndex(item => item.DisplayOrder).IsUnique();
@@ -128,6 +129,6 @@ public sealed class StoreSocialNetworkConfiguration : IEntityTypeConfiguration<S
     private static object Social(int id, string key, string name, string username, string baseUrl, int order) => new
     {
         Id = id, Key = key, DisplayName = name, Username = username, BaseUrl = baseUrl,
-        DisplayOrder = order, IsActive = true
+        DisplayOrder = order, IsActive = true, EitaaEnabled = false
     };
 }

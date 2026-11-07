@@ -29,8 +29,65 @@ public sealed class CommerceSqlFactAttribute : FactAttribute
     }
 }
 
+[Trait("Category", "Database")]
 public sealed class CustomerOrderIntegrationTests
 {
+    [CommerceSqlFact]
+    public async Task CancellationAndExpiryCommitExactlyOneNotificationAndRestoreInventory()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await using (var db = fixture.Factory.CreateDbContext())
+        {
+            (await db.Set<MerdasGold.Features.Sms.Entities.SmsSettings>().SingleAsync()).Enabled = true;
+            await db.SaveChangesAsync();
+        }
+        var customer = fixture.Orders("alice");
+        var firstReview = await customer.ReviewAsync([new(fixture.VariantId, 1)]);
+        var firstId = await customer.PlaceAsync(firstReview.Id, 0, DeliveryMethod.Pickup, "", "Customer");
+        var first = (await customer.CustomerOrderAsync(firstId))!;
+        await customer.CancelAsync(firstId, first.RowVersion);
+        await Assert.ThrowsAsync<ArgumentException>(() => customer.CancelAsync(firstId, first.RowVersion));
+        Assert.Equal(1, await fixture.QuantityAsync());
+        var secondReview = await customer.ReviewAsync([new(fixture.VariantId, 1)]);
+        var secondId = await customer.PlaceAsync(secondReview.Id, 0, DeliveryMethod.Pickup, "", "Customer");
+        await OrderReservationWorker.ExpireAsync(fixture.Factory, DateTime.UtcNow.AddMinutes(31));
+        await OrderReservationWorker.ExpireAsync(fixture.Factory, DateTime.UtcNow.AddMinutes(32));
+        Assert.Equal(1, await fixture.QuantityAsync());
+        Assert.Equal(OrderStatus.Expired, (await customer.CustomerOrderAsync(secondId))!.Status);
+        await using var check = fixture.Factory.CreateDbContext();
+        var events = await check.Set<MerdasGold.Features.Sms.Entities.SmsMessage>().Select(x => x.EventKey).ToListAsync();
+        Assert.Equal(4, events.Count);
+        Assert.Single(events, x => x == $"order:{firstId:N}:Cancelled");
+        Assert.Single(events, x => x == $"order:{secondId:N}:Expired");
+    }
+
+    [CommerceSqlFact]
+    public async Task OrderLifecycleCapturesOneSalesMessagePerCommittedStatus()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await using (var db = fixture.Factory.CreateDbContext())
+        {
+            var settings = await db.Set<MerdasGold.Features.Sms.Entities.SmsSettings>().SingleAsync();
+            settings.Enabled = true;
+            await db.SaveChangesAsync();
+        }
+        var customer = fixture.Orders("alice");
+        var review = await customer.ReviewAsync([new(fixture.VariantId, 1)]);
+        var id = await customer.PlaceAsync(review.Id, 0, DeliveryMethod.Pickup, "", "Customer");
+        Assert.Equal(id, await customer.PlaceAsync(review.Id, 0, DeliveryMethod.Pickup, "", "Customer"));
+        var admin = fixture.Orders("admin");
+        foreach (var status in new[] { OrderStatus.Confirmed, OrderStatus.Preparing, OrderStatus.Shipped, OrderStatus.Delivered })
+        {
+            var order = (await admin.AdminOrderAsync(id))!;
+            await admin.ChangeStatusAsync(id, status, order.RowVersion, "", "");
+        }
+        await using var check = fixture.Factory.CreateDbContext();
+        var messages = await check.Set<MerdasGold.Features.Sms.Entities.SmsMessage>().OrderBy(x => x.Id).ToListAsync();
+        Assert.Equal(5, messages.Count);
+        Assert.Equal(5, messages.Select(x => x.EventKey).Distinct().Count());
+        Assert.All(messages, x => Assert.Equal("09121234567", x.Mobile));
+    }
+
     [CommerceSqlFact]
     public async Task AddressCreationAndEditingUseVerifiedAccountMobileInsteadOfFormInput()
     {
@@ -191,7 +248,7 @@ public sealed class CustomerOrderIntegrationTests
         }
         var aliceAddress = (await fixture.Addresses("alice").ListAsync())[0].Id;
         var bobAddress = (await fixture.Addresses("bob").ListAsync())[0].Id;
-        await Assert.ThrowsAsync<ArgumentException>(() => alice.PlaceAsync(a.Id, aliceAddress, DeliveryMethod.Pickup, ""));
+        await Assert.ThrowsAsync<CheckoutPriceReviewRequiredException>(() => alice.PlaceAsync(a.Id, aliceAddress, DeliveryMethod.Pickup, ""));
         Assert.Equal(1, await fixture.QuantityAsync());
         a = await alice.ReviewAsync([new(fixture.VariantId, 1)]);
         var b = await bob.ReviewAsync([new(fixture.VariantId, 1)]);
@@ -206,6 +263,39 @@ public sealed class CustomerOrderIntegrationTests
         try { await service.PlaceAsync(review, address, DeliveryMethod.Pickup, ""); return true; }
         catch (Exception e) when (e is ArgumentException or DbUpdateException or SqlException) { return false; }
     }
+    [CommerceSqlFact]
+    public async Task AdminQueueShowsOnlyLiveReservationsInDeadlineOrder()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await using var db = fixture.Factory.CreateDbContext();
+        await db.ProductVariants.Where(x => x.Id == fixture.VariantId)
+            .ExecuteUpdateAsync(update => update.SetProperty(x => x.Quantity, 4));
+        var customer = fixture.Orders("alice");
+        var admin = fixture.Orders("admin");
+
+        async Task<Guid> ReserveAsync()
+        {
+            var review = await customer.ReviewAsync([new(fixture.VariantId, 1)]);
+            return await customer.PlaceAsync(review.Id, 0, DeliveryMethod.Pickup, "", "خریدار");
+        }
+
+        var later = await ReserveAsync();
+        var urgent = await ReserveAsync();
+        var expired = await ReserveAsync();
+        var confirmed = await ReserveAsync();
+        var now = DateTime.UtcNow;
+        await db.Set<Order>().Where(x => x.Id == urgent)
+            .ExecuteUpdateAsync(update => update.SetProperty(x => x.ReservationExpiresUtc, now.AddMinutes(2)));
+        await db.Set<Order>().Where(x => x.Id == expired)
+            .ExecuteUpdateAsync(update => update.SetProperty(x => x.ReservationExpiresUtc, now.AddMinutes(-1)));
+        var order = (await admin.AdminOrderAsync(confirmed))!;
+        await admin.ChangeStatusAsync(confirmed, OrderStatus.Confirmed, order.RowVersion, "", "");
+
+        var queue = await admin.AdminListAsync(null, "۰۹۱۲۱۲۳۴۵۶۷", 0, needsAction: true);
+        Assert.Equal([urgent, later], queue.Select(x => x.Id));
+        Assert.Equal(4, (await admin.AdminListAsync(null, "", 0)).Count);
+    }
+
     [CommerceSqlFact]
     public async Task AdminLifecycleRequiresValidTransitionsAndTrackingAndPreservesInventory()
     {

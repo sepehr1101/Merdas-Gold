@@ -10,6 +10,42 @@ namespace MerdasGold.Tests;
 
 public sealed class CustomerOtpTests
 {
+    [Fact]
+    public async Task RealTransportNeverExposesOtpEvenInDevelopment()
+    {
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var sms = new RecordingSms();
+        var service = new CustomerOtpService(cache, sms, new Environment(), new Clock());
+        var challenge = await service.RequestAsync("09121234567");
+        Assert.Null(challenge.DemoCode);
+        Assert.Null(service.Describe(challenge.Id)!.DemoCode);
+        Assert.Contains("مرداس گلد", sms.Message);
+        Assert.Equal("09121234567", sms.Mobile);
+        var code = System.Text.RegularExpressions.Regex.Match(sms.Message, @"\d{6}").Value;
+        Assert.Equal("09121234567", service.Consume(challenge.Id, code));
+    }
+
+    [Fact]
+    public async Task FailedSendDoesNotReturnChallengeAndRetainsCooldown()
+    {
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var service = new CustomerOtpService(cache, new RecordingSms { Fail = true }, new Environment(), new Clock());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.RequestAsync("09121234567"));
+        await Assert.ThrowsAsync<ArgumentException>(() => service.RequestAsync("09121234567"));
+    }
+
+    private sealed class RecordingSms : ISmsProviper
+    {
+        public string Mobile = "", Message = "";
+        public bool Fail;
+        public Task Send(string mobile, string message, CancellationToken cancellationToken = default)
+        {
+            if (Fail) throw new InvalidOperationException("Send failed");
+            Mobile = mobile; Message = message;
+            return Task.CompletedTask;
+        }
+    }
+
     [Theory]
     [InlineData("۰۹۱۲۱۲۳۴۵۶۷", "09121234567")]
     [InlineData("٠٩١٢١٢٣٤٥٦٧", "09121234567")]

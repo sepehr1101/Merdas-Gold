@@ -10,6 +10,7 @@ namespace MerdasGold.Features.StoreInformation.Services;
 
 public sealed class StoreInformationService(IDbContextFactory<MerdasGoldDbContext> dbContextFactory, IDataProtectionProvider protection)
 {
+    public const string EitaaTokenPurpose = "MerdasGold.EitaaToken.v1";
     public const string BaleTokenPurpose = "MerdasGold.BaleBotToken.v1";
 
     public async Task<StoreInformationPageModel> GetAsync(CancellationToken cancellationToken = default)
@@ -21,12 +22,16 @@ public sealed class StoreInformationService(IDbContextFactory<MerdasGoldDbContex
         var location = await db.Set<StoreLocation>().AsNoTracking().SingleAsync(x => x.Id == 1, cancellationToken);
         var socialNetworks = await db.Set<StoreSocialNetwork>().AsNoTracking().OrderBy(x => x.DisplayOrder).ToListAsync(cancellationToken);
         var bale = socialNetworks.SingleOrDefault(x => x.Key == "bale");
+        var eitaa = socialNetworks.SingleOrDefault(x => x.Key == "eitaa");
 
         return new StoreInformationPageModel
         {
             Bale = bale is null ? null : new(bale.BaleChannel ?? bale.Username,
                 bale.ProtectedBaleToken is not null, Convert.ToBase64String(bale.RowVersion),
                 bale.BaleSendTimes ?? BaleSendSchedule.DefaultTimes),
+            Eitaa = eitaa is null ? null : new(eitaa.EitaaChannel ?? eitaa.Username,
+                eitaa.ProtectedEitaaToken is not null, Convert.ToBase64String(eitaa.RowVersion),
+                eitaa.EitaaSendTimes ?? BaleSendSchedule.DefaultTimes, eitaa.EitaaEnabled),
             Profile = new StoreProfileEditModel
             {
                 Name = profile.Name, EnglishName = profile.EnglishName, Tagline = profile.Tagline,
@@ -77,6 +82,26 @@ public sealed class StoreInformationService(IDbContextFactory<MerdasGoldDbContex
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         AddLog(db, actor, "ویرایش تنظیمات ارسال تصویر نرخ‌ها به بله");
         return await SaveAsync(db, tx, bale, ct);
+    }
+
+    public async Task<StoreSaveResult> UpdateEitaaAsync(EitaaSettingsFormModel model, OperationActor actor, CancellationToken ct)
+    {
+        await using var db = await dbContextFactory.CreateDbContextAsync(ct);
+        var eitaa = await db.StoreSocialNetworks.SingleAsync(x => x.Key == "eitaa", ct);
+        if (!SetVersion(db, eitaa, nameof(StoreSocialNetwork.RowVersion), model.RowVersion))
+            return StoreSaveResult.Conflict;
+
+        eitaa.EitaaEnabled = model.Enabled;
+        eitaa.EitaaChannel = model.Channel;
+        eitaa.EitaaSendTimes = model.SendTimes;
+        if (model.RemoveToken) eitaa.ProtectedEitaaToken = null;
+        else if (!string.IsNullOrEmpty(model.BotToken))
+            eitaa.ProtectedEitaaToken = protection.CreateProtector(EitaaTokenPurpose).Protect(model.BotToken);
+        if (db.Entry(eitaa).State == EntityState.Unchanged) return StoreSaveResult.NoChanges;
+
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        AddLog(db, actor, "ویرایش تنظیمات ارسال تصویر نرخ‌ها به ایتا");
+        return await SaveAsync(db, tx, eitaa, ct);
     }
 
     public async Task<IReadOnlyList<StorefrontSocialLinkModel>> GetActiveSocialLinksAsync(CancellationToken cancellationToken = default)

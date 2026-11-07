@@ -38,3 +38,4 @@ dist/
 coverage/
 packages/
 artifacts/
+.artifacts/

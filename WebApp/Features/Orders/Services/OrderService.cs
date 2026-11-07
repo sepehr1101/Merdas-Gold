@@ -8,10 +8,12 @@ using MerdasGold.Features.Persistence;
 using MerdasGold.Features.Pricing.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
+using MerdasGold.Features.Sms.Services;
 
 namespace MerdasGold.Features.Orders.Services;
 
 public sealed record CheckoutItem(int VariantId, int Quantity);
+public sealed class CheckoutPriceReviewRequiredException(string message) : ArgumentException(message);
 public sealed record ReviewLine(int VariantId, string Title, string Variant, int Quantity, ProductPriceQuote Quote, byte[] ProductVersion, byte[] VariantVersion);
 public sealed record CheckoutReview(Guid Id, string CustomerId, DateTime ExpiresUtc, IReadOnlyList<ReviewLine> Lines)
 {
@@ -66,13 +68,19 @@ public sealed class OrderService(IDbContextFactory<MerdasGoldDbContext> factory,
         var existing = await db.Set<Order>().AsNoTracking().SingleOrDefaultAsync(x => x.CustomerId == customer && x.RequestId == reviewId);
         if (existing is not null) return existing.Id;
         if (!Enum.IsDefined(delivery) || note.Length > 500) throw new ArgumentException("روش تحویل یا توضیحات معتبر نیست.");
-        if (!cache.TryGetValue<CheckoutReview>("checkout:" + reviewId, out var review) || review is null || review.CustomerId != customer || review.ExpiresUtc <= DateTime.UtcNow)
+        if (!cache.TryGetValue<CheckoutReview>("checkout:" + reviewId, out var review) || review is null)
+            throw new CheckoutPriceReviewRequiredException("مهلت تأیید قیمت تمام شده؛ قیمت‌ها را دوباره دریافت کنید.");
+        if (review.CustomerId != customer)
             throw new ArgumentException("مهلت تأیید قیمت تمام شده؛ قیمت‌ها را دوباره دریافت کنید.");
+        if (review.ExpiresUtc <= DateTime.UtcNow)
+            throw new CheckoutPriceReviewRequiredException("مهلت تأیید قیمت تمام شده؛ قیمت‌ها را دوباره دریافت کنید.");
         foreach (var line in review.Lines)
         {
             var current = await quotes.CreateAsync(line.VariantId, DateTime.UtcNow);
-            if (current is null || current.GoldRateToman != line.Quote.GoldRateToman || current.Breakdown != line.Quote.Breakdown)
-                throw new ArgumentException("قیمت تغییر کرده است؛ قیمت تازه را بررسی و دوباره تأیید کنید.");
+            if (current is null)
+                throw new ArgumentException("قیمت معتبر یا موجودی قطعه در دسترس نیست؛ سبد و قیمت را دوباره بررسی کنید.");
+            if (current.GoldRateToman != line.Quote.GoldRateToman || current.Breakdown != line.Quote.Breakdown)
+                throw new CheckoutPriceReviewRequiredException("قیمت تغییر کرده است؛ قیمت تازه را بررسی و دوباره تأیید کنید.");
         }
         // Variant rowversions make the inventory decrement atomic. Avoid holding shared
         // range locks while competing buyers try to upgrade them to write locks.
@@ -113,6 +121,7 @@ public sealed class OrderService(IDbContextFactory<MerdasGoldDbContext> factory,
         }
         order.Events.Add(new() { Status = order.Status, CreatedUtc = now, Actor = customer, Note = "ثبت درخواست خرید و رزرو ۳۰ دقیقه‌ای موجودی؛ پرداخت انجام نشده است." });
         db.Add(order);
+        await SalesSmsQueue.CaptureAsync(db, order);
         await db.SaveChangesAsync();
         await tx.CommitAsync();
         return order.Id;
@@ -131,14 +140,25 @@ public sealed class OrderService(IDbContextFactory<MerdasGoldDbContext> factory,
         return await db.Set<Order>().AsNoTracking().Include(x => x.Lines).Include(x => x.Events).AsSplitQuery()
             .SingleOrDefaultAsync(x => x.Id == id && x.CustomerId == customer);
     }
-    public async Task<List<Order>> AdminListAsync(OrderStatus? status, string search, int page)
+    public async Task<List<Order>> AdminListAsync(OrderStatus? status, string search, int page, bool needsAction = false)
     {
         await session.RequireAdminAsync();
         await using var db = await factory.CreateDbContextAsync();
         var query = db.Set<Order>().AsNoTracking();
-        if (status.HasValue) query = query.Where(x => x.Status == status);
-        if (!string.IsNullOrWhiteSpace(search)) query = query.Where(x => x.Number.Contains(search) || x.Mobile.Contains(search) || x.Recipient.Contains(search));
-        return await query.OrderByDescending(x => x.CreatedUtc).Skip(Math.Max(0, page) * 25).Take(25).ToListAsync();
+        if (needsAction)
+        {
+            var now = DateTime.UtcNow;
+            query = query.Where(x => x.Status == OrderStatus.PendingReview && x.ReservationExpiresUtc > now);
+        }
+        else if (status.HasValue) query = query.Where(x => x.Status == status);
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            search = search.Trim();
+            var codeOrMobile = CustomerOtpService.NormalizeDigits(search);
+            query = query.Where(x => x.Number.Contains(codeOrMobile) || x.Mobile.Contains(codeOrMobile) || x.Recipient.Contains(search));
+        }
+        var ordered = needsAction ? query.OrderBy(x => x.ReservationExpiresUtc) : query.OrderByDescending(x => x.CreatedUtc);
+        return await ordered.ThenBy(x => x.Id).Skip(Math.Max(0, page) * 25).Take(25).ToListAsync();
     }
     public async Task<Order?> AdminOrderAsync(Guid id)
     {
@@ -174,6 +194,7 @@ public sealed class OrderService(IDbContextFactory<MerdasGoldDbContext> factory,
         order.Status = next;
         if (next == OrderStatus.Shipped) order.TrackingCode = tracking.Trim();
         order.Events.Add(new() { Status = next, CreatedUtc = DateTime.UtcNow, Actor = actor, Note = note.Trim() });
+        await SalesSmsQueue.CaptureAsync(db, order);
         await db.SaveChangesAsync(); await tx.CommitAsync();
     }
     internal static async Task ReleaseAsync(MerdasGoldDbContext db, Order order)

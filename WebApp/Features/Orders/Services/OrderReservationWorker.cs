@@ -2,6 +2,7 @@ using System.Data;
 using MerdasGold.Features.Orders.Entities;
 using MerdasGold.Features.Persistence;
 using Microsoft.EntityFrameworkCore;
+using MerdasGold.Features.Sms.Services;
 
 namespace MerdasGold.Features.Orders.Services;
 
@@ -35,6 +36,7 @@ public sealed class OrderReservationWorker(IServiceScopeFactory scopes, ILogger<
                 await OrderService.ReleaseAsync(db, order);
                 order.Status = OrderStatus.Expired;
                 order.Events.Add(new() { Status = order.Status, CreatedUtc = now, Actor = "system", Note = "پایان مهلت رزرو و آزادسازی موجودی" });
+                await SalesSmsQueue.CaptureAsync(db, order, ct);
                 await db.SaveChangesAsync(ct);
             }
             await tx.CommitAsync(ct); db.ChangeTracker.Clear();
