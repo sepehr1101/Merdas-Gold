@@ -182,6 +182,8 @@ public sealed class SmsSqlTests
         Assert.DoesNotContain("replacement-key", stored.ProtectedApiKey);
         Assert.Equal("replacement-key", fixture.Secrets.Unprotect(stored.ProtectedApiKey));
         await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => service.SaveAsync(input, null));
+        input.SenderLine = "30008888";
+        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => service.SaveAsync(input, null));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => fixture.Admin(false).LoadAsync());
         await new SmsIrProvider(fixture.Factory, fixture.Secrets, fixture.Gateway).Send("09121234567", "OTP: 123456");
         Assert.Equal(1, fixture.Http.Calls);

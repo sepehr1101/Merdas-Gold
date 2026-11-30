@@ -166,10 +166,11 @@ public sealed class ProductEditorData
     public IReadOnlyList<ProductTypeAttributeModel> VariantAttributes { get; init; } = [];
     public IReadOnlyList<ProductVariantModel> Variants { get; init; } = [];
     public IReadOnlyList<ProductImageModel> Images { get; init; } = [];
+    public IReadOnlyList<string> MissingRequirements { get; init; } = [];
     public string SizeMode { get; init; } = "none";
     public string SizeLabel { get; init; } = "اندازه";
     public string SizeUnit { get; init; } = string.Empty;
     public IReadOnlyList<string> SizeOptions { get; init; } = [];
 }
 
-public enum CatalogSaveResult { Saved, Conflict, Invalid, NotReady, NotFound, InUse, Protected, HomeLimit, ImageLimit }
+public enum CatalogSaveResult { Saved, Conflict, Invalid, NotReady, NotFound, InUse, Protected, HomeLimit, ImageLimit, DuplicateCode, DuplicateSlug }

@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using MerdasGold.Features.Catalog.Entities;
 using MerdasGold.Features.Catalog.Models;
 using MerdasGold.Features.OperationLogs.Entities;
@@ -131,7 +132,10 @@ public sealed class CatalogService(IDbContextFactory<MerdasGoldDbContext> dbCont
         else product=new ProductEditModel{ProductTypeId=typeId,PrimaryCategoryId=selectedCategory?.Id,Status="draft"};
         var links=await db.Set<ProductTypeAttribute>().AsNoTracking().Include(x=>x.AttributeDefinition).Where(x=>x.ProductTypeId==typeId&&x.AttributeDefinition.IsActive).OrderBy(x=>x.DisplayOrder).ToListAsync(ct); var options=await db.Set<ProductAttributeOption>().AsNoTracking().Where(x=>x.IsActive).OrderBy(x=>x.DisplayOrder).ToListAsync(ct);
         var variants=id.HasValue?await LoadVariantsAsync(db,id.Value,ct):[]; var size = product.PrimaryCategoryId.HasValue ? await db.Set<ProductCategory>().AsNoTracking().Where(x=>x.Id==product.PrimaryCategoryId).Select(x=>new{x.SizeMode,x.SizeLabel,x.SizeUnit,x.SizeOptions}).SingleOrDefaultAsync(ct) : null; var images=id.HasValue?await db.Set<ProductImage>().AsNoTracking().Where(x=>x.ProductId==id).OrderByDescending(x=>x.IsPrimary).ThenBy(x=>x.DisplayOrder).Select(x=>new ProductImageModel{Id=x.Id,FileName=x.FileName,AltText=x.AltText,IsPrimary=x.IsPrimary,DisplayOrder=x.DisplayOrder}).ToListAsync(ct):[];
-        return new ProductEditorData{Product=product,Categories=await db.Set<ProductCategory>().AsNoTracking().Where(x=>x.IsActive&&x.IsSelectableForProducts&&x.ProductTypeId.HasValue).OrderBy(x=>x.ParentId).ThenBy(x=>x.DisplayOrder).Select(x=>new ProductCategoryChoice(x.Id,x.ParentId==null?x.Name:"— "+x.Name,x.ProductTypeId!.Value)).ToListAsync(ct),Tags=await db.Set<ProductTag>().AsNoTracking().Where(x=>x.IsActive).OrderBy(x=>x.Name).Select(x=>new CatalogLookup(x.Id,x.Name,x.IsActive)).ToListAsync(ct),ProductTypes=types.Select(x=>new CatalogLookup(x.Id,x.Name,x.IsActive)).ToList(),ProductAttributes=links.Where(x=>x.Scope=="product").Select(x=>ToTypeAttribute(x,options)).ToList(),VariantAttributes=links.Where(x=>x.Scope=="variant").Select(x=>ToTypeAttribute(x,options)).ToList(),Variants=variants,Images=images,SizeMode=size?.SizeMode??"none",SizeLabel=size?.SizeLabel??"اندازه",SizeUnit=size?.SizeUnit??"",SizeOptions=(size?.SizeOptions??"").Split(["\r\n","\n",",","،"],StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries)};
+        IReadOnlyList<string> missingRequirements = id is int productId
+            ? (await LoadProductReadinessAsync(db, [productId], ct)).GetValueOrDefault(productId)?.MissingRequirements ?? []
+            : [];
+        return new ProductEditorData{Product=product,MissingRequirements=missingRequirements,Categories=await db.Set<ProductCategory>().AsNoTracking().Where(x=>x.IsActive&&x.IsSelectableForProducts&&x.ProductTypeId.HasValue).OrderBy(x=>x.ParentId).ThenBy(x=>x.DisplayOrder).Select(x=>new ProductCategoryChoice(x.Id,x.ParentId==null?x.Name:"— "+x.Name,x.ProductTypeId!.Value)).ToListAsync(ct),Tags=await db.Set<ProductTag>().AsNoTracking().Where(x=>x.IsActive).OrderBy(x=>x.Name).Select(x=>new CatalogLookup(x.Id,x.Name,x.IsActive)).ToListAsync(ct),ProductTypes=types.Select(x=>new CatalogLookup(x.Id,x.Name,x.IsActive)).ToList(),ProductAttributes=links.Where(x=>x.Scope=="product").Select(x=>ToTypeAttribute(x,options)).ToList(),VariantAttributes=links.Where(x=>x.Scope=="variant").Select(x=>ToTypeAttribute(x,options)).ToList(),Variants=variants,Images=images,SizeMode=size?.SizeMode??"none",SizeLabel=size?.SizeLabel??"اندازه",SizeUnit=size?.SizeUnit??"",SizeOptions=(size?.SizeOptions??"").Split(["\r\n","\n",",","،"],StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries)};
     }
 
     public async Task<(CatalogSaveResult Result,int Id)> SaveProductAsync(ProductEditModel model,IReadOnlyDictionary<int,string> values,IReadOnlyCollection<int> tagIds,CatalogActor actor,CancellationToken ct)
@@ -139,8 +143,39 @@ public sealed class CatalogService(IDbContextFactory<MerdasGoldDbContext> dbCont
         if (model.MakingFeePercent is < 0 or > 100 || model.SellerProfitPercent is < 0 or > 100
             || (model.Status == "active" && (!model.MakingFeePercent.HasValue || !model.SellerProfitPercent.HasValue)) || !model.PrimaryCategoryId.HasValue)
             return (CatalogSaveResult.Invalid, model.Id);
-        await using var db=await dbContextFactory.CreateDbContextAsync(ct);var category=await db.Set<ProductCategory>().AsNoTracking().SingleOrDefaultAsync(x=>x.Id==model.PrimaryCategoryId&&x.IsActive&&x.IsSelectableForProducts&&x.ProductTypeId.HasValue,ct);if(category is null)return(CatalogSaveResult.Invalid,model.Id);model.ProductTypeId=category.ProductTypeId!.Value; var isNew=model.Id==0; var entity=isNew?new Product{CreatedAtUtc=DateTime.UtcNow}:await db.Set<Product>().Include(x=>x.Tags).Include(x=>x.AttributeValues).SingleOrDefaultAsync(x=>x.Id==model.Id,ct); if(entity is null)return(CatalogSaveResult.NotFound,model.Id); if(!isNew&&!SetVersion(db,entity,x=>x.RowVersion,model.RowVersion))return(CatalogSaveResult.Conflict,model.Id); if(isNew)db.Add(entity);
-        entity.Title=model.Title.Trim();entity.Slug=model.Slug.Trim().ToLowerInvariant();entity.Code=model.Code.Trim().ToUpperInvariant();entity.ShortDescription=model.ShortDescription.Trim();entity.Description=model.Description.Trim();entity.MakingFeePercent=model.MakingFeePercent;entity.SellerProfitPercent=model.SellerProfitPercent;entity.ProductTypeId=model.ProductTypeId;entity.PrimaryCategoryId=model.PrimaryCategoryId;entity.Status=model.Status;entity.IsFeatured=model.IsFeatured;entity.UpdatedAtUtc=DateTime.UtcNow;
+        await using var db = await dbContextFactory.CreateDbContextAsync(ct);
+        var category = await db.Set<ProductCategory>().AsNoTracking().SingleOrDefaultAsync(
+            x => x.Id == model.PrimaryCategoryId && x.IsActive && x.IsSelectableForProducts && x.ProductTypeId.HasValue, ct);
+        if (category is null) return (CatalogSaveResult.Invalid, model.Id);
+
+        bool isNew = model.Id == 0;
+        var products = db.Set<Product>();
+        var entity = isNew
+            ? new Product { CreatedAtUtc = DateTime.UtcNow }
+            : await products.Include(x => x.Tags).Include(x => x.AttributeValues).SingleOrDefaultAsync(x => x.Id == model.Id, ct);
+        if (entity is null) return (CatalogSaveResult.NotFound, model.Id);
+        if (!isNew && !SetVersion(db, entity, x => x.RowVersion, model.RowVersion)) return (CatalogSaveResult.Conflict, model.Id);
+
+        string code = model.Code.Trim().ToUpperInvariant();
+        string slug = ResolveProductSlug(model.Slug, code, entity.Slug);
+        if (await products.AnyAsync(x => x.Id != model.Id && x.Code == code, ct))
+            return (CatalogSaveResult.DuplicateCode, model.Id);
+        if (await products.AnyAsync(x => x.Id != model.Id && x.Slug == slug, ct))
+            return (CatalogSaveResult.DuplicateSlug, model.Id);
+
+        if (isNew) db.Add(entity);
+        entity.Title = model.Title.Trim();
+        entity.Slug = slug;
+        entity.Code = code;
+        entity.ShortDescription = model.ShortDescription.Trim();
+        entity.Description = model.Description.Trim();
+        entity.MakingFeePercent = model.MakingFeePercent;
+        entity.SellerProfitPercent = model.SellerProfitPercent;
+        entity.ProductTypeId = category.ProductTypeId!.Value;
+        entity.PrimaryCategoryId = category.Id;
+        entity.Status = model.Status;
+        entity.IsFeatured = model.IsFeatured;
+        entity.UpdatedAtUtc = DateTime.UtcNow;
         entity.Tags.Clear();foreach(var tagId in tagIds.Distinct())entity.Tags.Add(new ProductTagLink{ProductTagId=tagId});var allowedAttributes=await db.Set<ProductTypeAttribute>().Where(x=>x.ProductTypeId==model.ProductTypeId&&x.Scope=="product").Select(x=>x.AttributeDefinitionId).ToListAsync(ct); entity.AttributeValues.Clear();foreach(var pair in values.Where(x=>allowedAttributes.Contains(x.Key)&&!string.IsNullOrWhiteSpace(x.Value)))entity.AttributeValues.Add(new ProductAttributeValue{AttributeDefinitionId=pair.Key,Value=pair.Value.Trim()});
         if (model.Status == "active")
         {
@@ -149,6 +184,33 @@ public sealed class CatalogService(IDbContextFactory<MerdasGoldDbContext> dbCont
             if (!readiness.IsReady) return (CatalogSaveResult.NotReady, model.Id);
         }
         AddLog(db,actor,$"{(isNew?"افزودن":"ویرایش")} کالا «{entity.Title}»"); var result=await SaveAsync(db,ct);return(result,entity.Id);
+    }
+
+    internal static string ResolveProductSlug(string requested, string code, string current)
+    {
+        if (!string.IsNullOrWhiteSpace(requested)) return requested.Trim().ToLowerInvariant();
+        if (!string.IsNullOrWhiteSpace(current)) return current;
+        string slug = Regex.Replace(code.ToLowerInvariant(), @"[^\p{L}\p{Nd}]+", "-").Trim('-');
+        return slug.Length > 0 ? slug : $"product-{Guid.NewGuid():N}";
+    }
+
+    public async Task<CatalogSaveResult> PublishProductAsync(int id, string version, CatalogActor actor, CancellationToken ct)
+    {
+        await using var db = await dbContextFactory.CreateDbContextAsync(ct);
+        var product = await db.Set<Product>().SingleOrDefaultAsync(x => x.Id == id, ct);
+        if (product is null) return CatalogSaveResult.NotFound;
+        if (!SetVersion(db, product, x => x.RowVersion, version) || !product.RowVersion.SequenceEqual(Convert.FromBase64String(version)))
+            return CatalogSaveResult.Conflict;
+        if (product.Status == "active") return CatalogSaveResult.Saved;
+
+        var readiness = await LoadProductReadinessAsync(db, [id], ct);
+        if (!readiness.TryGetValue(id, out var state)) return CatalogSaveResult.NotFound;
+        if (!state.IsReady) return CatalogSaveResult.NotReady;
+
+        product.Status = "active";
+        product.UpdatedAtUtc = DateTime.UtcNow;
+        AddLog(db, actor, $"انتشار کالا «{product.Title}»");
+        return await SaveAsync(db, ct);
     }
 
     public async Task<CatalogSaveResult> SaveVariantAsync(int productId,int id,string title,string sizeValue,decimal weight,int quantity,string status,int order,bool active,string rowVersion,IReadOnlyDictionary<int,string> values,CatalogActor actor,CancellationToken ct)

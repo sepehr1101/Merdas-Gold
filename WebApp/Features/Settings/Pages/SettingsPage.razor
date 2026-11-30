@@ -8,11 +8,9 @@
     <AdminSectionHeader ParentHref="/admin" ParentTitle="پنل مدیریت" Title="تنظیمات" />
 
     <div class="settings-grid admin-hub-grid">
-        @for (var index = 0; index < SettingsItems.Length; index++)
+        @foreach (var item in SettingsItems)
         {
-            var item = SettingsItems[index];
             <a class="admin-hub-card @item.Accent" href="@item.Route">
-                <span class="admin-hub-number">@((index + 1).ToString("00"))</span>
                 <span class="admin-hub-icon" aria-hidden="true">
                     <MudIcon Icon="@item.Icon" Size="Size.Medium" />
                 </span>
@@ -20,29 +18,25 @@
                     <h2>@item.Title</h2>
                     <p>@item.Description</p>
                 </div>
-                <footer class="admin-hub-footer">
-                    <span>@item.Footer</span>
+                <span class="settings-card-arrow" aria-hidden="true">
                     <MudIcon Icon="@Icons.Material.Outlined.ArrowBack" Size="Size.Small" />
-                </footer>
+                </span>
             </a>
         }
     </div>
-
-    
 </section>
 
 @code {
     private static readonly SettingsItem[] SettingsItems =
     [
-        new("کاربران", "مدیریت حساب‌ها، نقش‌ها و سطح دسترسی کاربران", "مدیریت اعضای سامانه", Icons.Material.Outlined.PeopleAlt, "/admin/settings/users", "accent-primary"),
-        new("امنیت", "سیاست رمز عبور، نشست‌ها و تنظیمات ورود", "حفاظت از دسترسی‌ها", Icons.Material.Outlined.Security, "/admin/settings/security", "accent-gold"),
-        new("لاگ عملیات‌ها", "مشاهده ورودها و تغییرات مهم انجام‌شده در سامانه", "ردیابی رویدادها", Icons.Material.Outlined.ManageSearch, "/admin/settings/audit-logs", "accent-green"),
-        new("خطاهای سامانه", "پیام و جزئیات خطاهای ۵۰۰ و خطاهای تعاملی برنامه", "جستجو و پیگیری خطاها", Icons.Material.Outlined.Troubleshoot, "/admin/settings/errors", "accent-rose"),
-        new("اطلاعات فروشگاه", "نام، لوگو، اطلاعات تماس و مشخصات فروشگاه", "هویت و اطلاعات پایه", Icons.Material.Outlined.Storefront, "/admin/settings/store", "accent-blue"),
-        new("پشتیبان‌گیری", "ایجاد، بازیابی و مدیریت نسخه‌های پشتیبان", "حفاظت از داده‌ها", Icons.Material.Outlined.Backup, "/admin/settings/backups", "accent-rose"),
-        new("اعلان‌ها", "تنظیم پیامک، ایمیل و اعلان‌های مدیریتی", "مدیریت پیام‌رسانی", Icons.Material.Outlined.NotificationsActive, "/admin/settings/notifications", "accent-orange"),
-        new("درباره نرم‌افزار", "آشنایی با مرداس، نسخه برنامه و سطوح لایسنس", "مشخصات و لایسنس", Icons.Material.Outlined.Info, "/admin/settings/about", "accent-primary")
+        new("کاربران", "مدیریت حساب‌ها و نقش‌ها", Icons.Material.Outlined.PeopleAlt, "/admin/settings/users", "accent-primary"),
+        new("امنیت", "سیاست رمز عبور و تنظیمات ورود", Icons.Material.Outlined.Security, "/admin/settings/security", "accent-gold"),
+        new("لاگ عملیات‌ها", "مشاهده ورودها و تغییرات ثبت‌شده", Icons.Material.Outlined.ManageSearch, "/admin/settings/audit-logs", "accent-green"),
+        new("خطاهای سامانه", "جست‌وجو و مشاهده جزئیات خطاها", Icons.Material.Outlined.Troubleshoot, "/admin/settings/errors", "accent-rose"),
+        new("اطلاعات فروشگاه", "نام، لوگو و اطلاعات تماس", Icons.Material.Outlined.Storefront, "/admin/settings/store", "accent-blue"),
+        new("اعلان‌ها", "تاریخچه پیامک‌ها و تنظیمات sms.ir", Icons.Material.Outlined.NotificationsActive, "/admin/settings/notifications", "accent-orange"),
+        new("درباره نرم‌افزار", "نسخه برنامه و مجوز نرم‌افزار", Icons.Material.Outlined.Info, "/admin/settings/about", "accent-primary")
     ];
 
-    private sealed record SettingsItem(string Title, string Description, string Footer, string Icon, string Route, string Accent);
+    private sealed record SettingsItem(string Title, string Description, string Icon, string Route, string Accent);
 }

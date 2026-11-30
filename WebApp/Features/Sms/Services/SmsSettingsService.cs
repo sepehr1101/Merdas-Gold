@@ -49,6 +49,10 @@ public sealed class SmsSettingsService(IDbContextFactory<MerdasGoldDbContext> fa
             throw new ArgumentException("سرشماره باید یک عدد معتبر باشد.");
         await using var db = await factory.CreateDbContextAsync();
         var row = await db.Set<SmsSettings>().SingleAsync();
+        // EF only checks the row version on updates. Reject stale forms even when the submitted values are unchanged.
+        if (!row.RowVersion.AsSpan().SequenceEqual(input.RowVersion))
+            throw new DbUpdateConcurrencyException();
+
         db.Entry(row).Property(x => x.RowVersion).OriginalValue = input.RowVersion;
         if (!string.IsNullOrWhiteSpace(newKey)) row.ProtectedApiKey = secrets.Protect(newKey);
         if (input.Enabled && (row.ProtectedApiKey.Length == 0 || line.Length == 0))

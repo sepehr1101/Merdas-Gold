@@ -18,7 +18,7 @@
             {
                 @if (_step <= 2 && step.Number > 2)
                 {
-                    <button type="submit" form="product-editor-form" name="NextStep" value="@step.Number" class="step @(_step == step.Number ? "active" : "") @(IsStepComplete(step.Number) ? "complete" : "")" aria-current="@(_step == step.Number ? "step" : null)">
+                    <button type="submit" form="product-editor-form" disabled="@_changingCategory" name="NextStep" value="@step.Number" class="step @(_step == step.Number ? "active" : "") @(IsStepComplete(step.Number) ? "complete" : "")" aria-current="@(_step == step.Number ? "step" : null)">
                         <span class="step-number">@step.Number</span><span class="step-copy"><strong>@step.Title</strong><small>@step.Description</small></span>
                     </button>
                 }
@@ -36,38 +36,66 @@
             <main>
                 @if (_step <= 2)
                 {
-                    <form id="product-editor-form" method="post" action="/account/catalog/products/save" data-enhance="false">
+                    <form id="product-editor-form" method="post" action="/account/catalog/products/save" data-enhance="false" data-product-editor novalidate>
                         <AntiforgeryToken /><input type="hidden" name="Id" value="@_data.Product.Id" /><input type="hidden" name="RowVersion" value="@_data.Product.RowVersion" />
+                        <input type="hidden" name="CurrentStep" value="@_step" />
+                        <p class="product-form-error" data-product-message role="alert" tabindex="-1" hidden></p>
                         <article class="editor-card" hidden="@(_step != 1)">
                             <header><span><MudIcon Icon="@Icons.Material.Outlined.Badge" /></span><div><span class="section-kicker">مرحله ۱ از ۵</span><h2>هویت کالا</h2></div></header>
                             <div class="card-body form-grid">
                                 <label class="field full"><span>نام کالا <em>ضروری</em></span><input name="Title" value="@_data.Product.Title" maxlength="250" placeholder="مثلاً انگشتر سولیتر آوا" required /></label>
                                 <label class="field"><span>کد کالا <em>ضروری</em></span><input name="Code" value="@_data.Product.Code" maxlength="80" dir="ltr" placeholder="AVA-R01" required /></label>
-                                <label class="field"><span>نامک آدرس <em>ضروری</em></span><input name="Slug" value="@_data.Product.Slug" maxlength="280" dir="ltr" placeholder="ava-solitaire-ring" pattern="[^\s]+" required /></label>
-                                <label class="field"><span>دسته‌بندی <em>ضروری</em></span>@if (!Id.HasValue) { <select name="PrimaryCategoryId" required @onchange="ChangeCategory">@foreach (var category in _data.Categories) { <option value="@category.Id" selected="@(category.Id == _data.Product.PrimaryCategoryId)">@category.Name</option> }</select> } else { <select name="PrimaryCategoryId" required>@foreach (var category in _data.Categories) { <option value="@category.Id" selected="@(category.Id == _data.Product.PrimaryCategoryId)">@category.Name</option> }</select> }<small>الگوی «@CurrentTypeName» و ویژگی‌های فرم از این دسته می‌آیند.</small></label>
+                                <label class="field"><span>نشانی کالا (اختیاری)</span><input name="Slug" value="@_data.Product.Slug" maxlength="280" dir="ltr" placeholder="ava-solitaire-ring" /><small>برای کالای جدید، در صورت خالی بودن از کد کالا ساخته می‌شود.</small></label>
+                                <label class="field"><span>دسته‌بندی <em>ضروری</em></span>
+                                    <select name="PrimaryCategoryId" required @onchange="ChangeCategory" disabled="@_changingCategory">
+                                        <option value="" selected="@(!_data.Product.PrimaryCategoryId.HasValue)">انتخاب دسته‌بندی</option>
+                                        @foreach (var category in _data.Categories)
+                                        {
+                                            <option value="@category.Id" selected="@(category.Id == _data.Product.PrimaryCategoryId)">@category.Name</option>
+                                        }
+                                    </select>
+                                    <small>الگوی «@CurrentTypeName» و ویژگی‌های فرم از این دسته می‌آیند.</small>
+                                </label>
+                                @if (_categoryError is not null) { <p class="product-form-error full" role="alert">@_categoryError</p> }
                             </div>
-                            <footer class="step-actions single"><button class="primary-action" type="button" @onclick="() => GoToStep(2)">مرحله بعد: مشخصات و محتوا <MudIcon Icon="@Icons.Material.Outlined.ArrowBack" Size="Size.Small" /></button></footer>
+                            <footer class="step-actions">
+                                <button class="secondary-action" type="button" disabled="@_changingCategory" @onclick="() => GoToStep(2)">مشخصات و قیمت‌گذاری</button>
+                                <button class="primary-action" type="submit" name="NextStep" value="@(!Id.HasValue ? 3 : 1)" disabled="@_changingCategory">
+                                    @(!Id.HasValue ? "ذخیره پیش‌نویس و افزودن عکس" : "ذخیره اطلاعات")
+                                </button>
+                            </footer>
                         </article>
 
                         <article class="editor-card" hidden="@(_step != 2)">
                             <header><span><MudIcon Icon="@Icons.Material.Outlined.Tune" /></span><div><span class="section-kicker">مرحله ۲ از ۵</span><h2>مشخصات و محتوای کالا</h2></div></header>
                             <div class="card-body">
-                                @if (_data.ProductAttributes.Count > 0)
+                                @if (ProductAttributes.Count > 0)
                                 {
-                                    <div class="section-title"><div><h3>مشخصات تخصصی</h3></div><span>@_data.ProductAttributes.Count ویژگی</span></div>
-                                    <div class="attribute-grid">@foreach (var attr in _data.ProductAttributes) { <CatalogAttributeField Attribute="attr" Name="@($"attribute-{attr.Id}")" Value="@_data.Product.AttributeValues.GetValueOrDefault(attr.Id)" /> }</div><div class="divider"></div>
+                                    <div class="section-title"><div><h3>مشخصات تخصصی</h3></div><span>@ProductAttributes.Count ویژگی</span></div>
+                                    <div class="attribute-grid">@foreach (var attr in ProductAttributes) { <CatalogAttributeField @key="attr.Id" Attribute="attr" Name="@($"attribute-{attr.Id}")" Value="@_data.Product.AttributeValues.GetValueOrDefault(attr.Id)" /> }</div><div class="divider"></div>
                                 }
                                 <div class="form-grid">
                                     <label class="field full"><span>توضیح کوتاه</span><textarea name="ShortDescription" rows="3" maxlength="700" placeholder="خلاصه‌ای کوتاه و جذاب برای کارت یا ابتدای صفحه کالا">@_data.Product.ShortDescription</textarea></label>
                                     <label class="field full"><span>توضیحات کامل</span><textarea name="Description" rows="7" placeholder="داستان طراحی، جنس، شرایط نگهداری و هر نکته‌ای که به انتخاب مشتری کمک می‌کند">@_data.Product.Description</textarea></label>
-                                    <label class="field"><span>اجرت ساخت این کالا (درصد) <em>ضروری برای فروش</em></span><input name="MakingFeePercent" type="number" min="0" max="100" step="0.0001" value="@(_data.Product.MakingFeePercent?.ToString(System.Globalization.CultureInfo.InvariantCulture))" required /><small>این درصد فقط برای همین کالا استفاده می‌شود؛ صفر نیز معتبر است.</small></label>
-                                    <label class="field"><span>سود فروشنده این کالا (درصد) <em>ضروری برای فروش</em></span><input name="SellerProfitPercent" type="number" min="0" max="100" step="0.0001" value="@(_data.Product.SellerProfitPercent?.ToString(System.Globalization.CultureInfo.InvariantCulture))" required /><small>بر مبنای ارزش طلا و اجرت؛ صفر نیز معتبر است.</small></label>
-                                    <label class="field"><span>وضعیت نمایش</span><select name="Status"><option value="draft" selected="@(_data.Product.Status == "draft")">پیش‌نویس — فقط مدیر می‌بیند</option><option value="active" selected="@(_data.Product.Status == "active")">فعال — قابل نمایش در فروشگاه</option><option value="archived" selected="@(_data.Product.Status == "archived")">بایگانی — پنهان از فروشگاه</option></select></label>
+                                    <label class="field"><span>اجرت ساخت این کالا (درصد) <em>ضروری برای فروش</em></span><input name="MakingFeePercent" type="number" min="0" max="100" step="0.0001" value="@(_data.Product.MakingFeePercent?.ToString(System.Globalization.CultureInfo.InvariantCulture))" /><small>این درصد فقط برای همین کالا استفاده می‌شود؛ صفر نیز معتبر است.</small></label>
+                                    <label class="field"><span>سود فروشنده این کالا (درصد) <em>ضروری برای فروش</em></span><input name="SellerProfitPercent" type="number" min="0" max="100" step="0.0001" value="@(_data.Product.SellerProfitPercent?.ToString(System.Globalization.CultureInfo.InvariantCulture))" /><small>بر مبنای ارزش طلا و اجرت؛ صفر نیز معتبر است.</small></label>
+                                    @if (Id.HasValue)
+                                    {
+                                        <label class="field"><span>وضعیت نمایش</span><select name="Status">
+                                            @if (_data.Product.Status == "active") { <option value="active" selected>فعال</option> }
+                                            <option value="draft" selected="@(_data.Product.Status == "draft")">پیش‌نویس</option>
+                                            <option value="archived" selected="@(_data.Product.Status == "archived")">بایگانی</option>
+                                        </select></label>
+                                    }
+                                    else
+                                    {
+                                        <input type="hidden" name="Status" value="draft" />
+                                    }
                                     <label class="featured-field"><input type="checkbox" name="IsFeatured" value="true" checked="@_data.Product.IsFeatured" /><input type="hidden" name="IsFeatured" value="false" /><span class="feature-check"><MudIcon Icon="@Icons.Material.Outlined.StarOutline" /></span><span><strong>کالای ویژه</strong></span></label>
                                 </div>
                                 @if (_data.Tags.Count > 0) { <div class="section-title tags-title"><div><h3>برچسب‌ها</h3></div></div><div class="tag-picker">@foreach (var tag in _data.Tags) { <label><input type="checkbox" name="tag-@tag.Id" value="true" checked="@_data.Product.TagIds.Contains(tag.Id)" /><span><MudIcon Icon="@Icons.Material.Outlined.Sell" Size="Size.Small" />@tag.Name</span></label> }</div> }
                             </div>
-                            <footer class="step-actions"><button class="secondary-action" type="button" @onclick="() => GoToStep(1)"><MudIcon Icon="@Icons.Material.Outlined.ArrowForward" Size="Size.Small" /> مرحله قبل</button><button class="primary-action" type="submit" name="NextStep" value="3"><MudIcon Icon="@Icons.Material.Outlined.Save" Size="Size.Small" /> ذخیره و ادامه</button></footer>
+                            <footer class="step-actions"><button class="secondary-action" type="button" @onclick="() => GoToStep(1)"><MudIcon Icon="@Icons.Material.Outlined.ArrowForward" Size="Size.Small" /> مرحله قبل</button><button class="primary-action" type="submit" name="NextStep" value="3" disabled="@_changingCategory"><MudIcon Icon="@Icons.Material.Outlined.Save" Size="Size.Small" /> ذخیره و ادامه</button></footer>
                         </article>
                     </form>
                 }
@@ -99,7 +127,17 @@
                             }
                             @if (_data.Images.Count < 6)
                             {
-                            <form class="image-upload" method="post" action="/account/catalog/images/save" enctype="multipart/form-data" data-enhance="false"><AntiforgeryToken /><input type="hidden" name="ProductId" value="@Id" /><span class="upload-icon"><MudIcon Icon="@Icons.Material.Outlined.AddPhotoAlternate" /></span><strong>تصویر را انتخاب کنید</strong><small>PNG، JPG یا WebP تا ۵ مگابایت</small><input class="file-input" type="file" name="Image" accept="image/png,image/jpeg,image/webp" required /><input class="alt-input" name="AltText" placeholder="توضیح کوتاه تصویر (اختیاری)" /><label class="primary-check"><input type="checkbox" name="IsPrimary" value="true" /> انتخاب به‌عنوان تصویر شاخص</label><button type="submit">افزودن تصویر</button></form>
+                                <form class="image-upload" method="post" action="/account/catalog/images/save" enctype="multipart/form-data" data-enhance="false">
+                                    <AntiforgeryToken /><input type="hidden" name="ProductId" value="@Id" />
+                                    <span class="upload-icon"><MudIcon Icon="@Icons.Material.Outlined.AddPhotoAlternate" /></span>
+                                    <label class="field upload-field"><span>فایل تصویر</span>
+                                        <input class="file-input" type="file" name="Image" accept="image/png,image/jpeg,image/webp" required />
+                                        <small>PNG، JPG یا WebP تا ۵ مگابایت</small>
+                                    </label>
+                                    <label class="field upload-field"><span>توضیح تصویر (اختیاری)</span><input name="AltText" maxlength="300" /></label>
+                                    <label class="primary-check"><input type="checkbox" name="IsPrimary" value="true" /> انتخاب به‌عنوان تصویر شاخص</label>
+                                    <button class="primary-action" type="submit">آپلود تصویر</button>
+                                </form>
                             }
                         </div></div>
                         <footer class="step-actions"><button class="secondary-action" type="button" @onclick="() => GoToStep(2)"><MudIcon Icon="@Icons.Material.Outlined.ArrowForward" Size="Size.Small" /> مرحله قبل</button><span></span><button class="primary-action" type="button" @onclick="() => GoToStep(4)">مرحله بعد: تنوع و موجودی <MudIcon Icon="@Icons.Material.Outlined.ArrowBack" Size="Size.Small" /></button></footer>
@@ -112,11 +150,16 @@
                         <header><span><MudIcon Icon="@Icons.Material.Outlined.AccountTree" /></span><div><span class="section-kicker">مرحله ۴ از ۵</span><h2>تنوع‌ها و موجودی</h2></div><a class="mini-action" href="/admin/catalog/products/edit/@Id?step=4&variant=0"><MudIcon Icon="@Icons.Material.Outlined.Add" Size="Size.Small" /> تنوع جدید</a></header>
                         @if (_variantEditor is not null)
                         {
+                            bool firstModel = _variantEditor.Id == 0 && _data.Variants.Count == 0;
                             <form class="inline-editor" method="post" action="/account/catalog/variants/save" data-enhance="false">
                                 <AntiforgeryToken /><input type="hidden" name="ProductId" value="@Id" /><input type="hidden" name="Id" value="@_variantEditor.Id" /><input type="hidden" name="RowVersion" value="@_variantEditor.RowVersion" />
-                                <div class="inline-heading"><h3>@(_variantEditor.Id == 0 ? "تنوع تازه" : "ویرایش تنوع")</h3><p>هر وزن متفاوت را به‌عنوان یک تنوع جدا ثبت کنید.</p></div>
+                                <div class="inline-heading">
+                                    <h3>@(firstModel ? "وزن و موجودی مدل اصلی" : _variantEditor.Id == 0 ? "مدل جدید" : "ویرایش مدل")</h3>
+                                    @if (firstModel) { <p>اگر کالا یک مدل دارد، همین فرم کافی است.</p> }
+                                </div>
+                                @if (firstModel) { <input type="hidden" name="DefaultTitle" value="true" /> }
                                 <div class="form-grid">
-                                    <label class="field"><span>عنوان تنوع <em>ضروری</em></span><input name="Title" value="@_variantEditor.Title" placeholder="مثلاً رزگلد کوتاه" required /></label>
+                                    @if (!firstModel) { <label class="field"><span>عنوان مدل <em>ضروری</em></span><input name="Title" value="@_variantEditor.Title" placeholder="مثلاً رزگلد کوتاه" required /></label> }
                                     @if (_data.SizeMode == "select") { <label class="field"><span>@_data.SizeLabel</span><select name="SizeValue" required><option value="">انتخاب کنید</option>@foreach (var option in _data.SizeOptions) { <option value="@option" selected="@(_variantEditor.SizeValue == option)">@option</option> }</select></label> }
                                     else if (_data.SizeMode == "number") { <label class="field"><span>@_data.SizeLabel @(!string.IsNullOrWhiteSpace(_data.SizeUnit) ? $"({_data.SizeUnit})" : "")</span><input name="SizeValue" value="@_variantEditor.SizeValue" type="number" required min="0" step="0.001" /></label> }
                                     <label class="field"><span>وزن دقیق طلا <em>ضروری</em></span><div class="with-unit"><input name="ExactGoldWeightGrams" value="@(_variantEditor.ExactGoldWeightGrams > 0 ? _variantEditor.ExactGoldWeightGrams.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) : null)" type="number" min="0.001" step="0.001" required /><span>گرم</span></div></label>
@@ -125,7 +168,7 @@
                                     <label class="field"><span>ترتیب نمایش</span><input type="number" name="DisplayOrder" value="@_variantEditor.DisplayOrder" min="0" /></label>
                                 </div>
                                 @if (_data.VariantAttributes.Count > 0) { <div class="attribute-grid compact">@foreach (var attr in _data.VariantAttributes.Where(x => x.Id is not (3 or 6))) { <CatalogAttributeField Attribute="attr" Name="@($"attribute-{attr.Id}")" Value="@_variantEditor.AttributeValues.GetValueOrDefault(attr.Id)" /> }</div> }
-                                <div class="inline-actions"><label class="toggle-field"><input type="checkbox" name="IsActive" value="true" checked="@_variantEditor.IsActive" /><input type="hidden" name="IsActive" value="false" /><span></span>فعال</label><a href="/admin/catalog/products/edit/@Id?step=4">انصراف</a><button type="submit">ذخیره تنوع</button></div>
+                                <div class="inline-actions">@if (firstModel) { <input type="hidden" name="IsActive" value="true" /> } else { <label class="toggle-field"><input type="checkbox" name="IsActive" value="true" checked="@_variantEditor.IsActive" /><input type="hidden" name="IsActive" value="false" /><span></span>فعال</label><a href="/admin/catalog/products/edit/@Id?step=4">انصراف</a> }<button type="submit" class="primary-action">ذخیره وزن و موجودی</button></div>
                             </form>
                         }
                         <div class="variant-list">
@@ -133,23 +176,52 @@
                             {
                                 <section class="variant"><div class="variant-head"><span class="variant-main"><span class="variant-icon"><MudIcon Icon="@Icons.Material.Outlined.Style" /></span><span><strong>@variant.Title</strong><small>@VariantSummary(variant)</small></span></span><a href="/admin/catalog/products/edit/@Id?step=4&variant=@variant.Id"><MudIcon Icon="@Icons.Material.Outlined.Edit" Size="Size.Small" /> ویرایش</a></div></section>
                             }
-                            @if (_data.Variants.Count == 0) { <div class="no-pieces"><MudIcon Icon="@Icons.Material.Outlined.Inventory2" /><span><strong>هنوز تنوعی ثبت نشده</strong><small>برای هر وزن و گزینهٔ قابل‌فروش یک تنوع بسازید.</small></span></div> }
+
                         </div>
-                        <footer class="step-actions"><button class="secondary-action" type="button" @onclick="() => GoToStep(3)">مرحله قبل</button><button class="primary-action" type="button" @onclick="() => GoToStep(5)">مرحله بعد: پیش‌نمایش فروشگاه</button></footer>
+                        <footer class="step-actions"><button class="secondary-action" type="button" @onclick="() => GoToStep(3)">مرحله قبل</button><button class="primary-action" type="button" @onclick="() => GoToStep(5)">مرحله بعد: بررسی و انتشار</button></footer>
                     </article>
                 }
 
                 @if (_step == 5 && Id.HasValue)
                 {
                     <article class="editor-card preview-card">
-                        <header><span><MudIcon Icon="@Icons.Material.Outlined.Visibility" /></span><div><span class="section-kicker">مرحله ۵ از ۵</span><h2>پیش‌نمایش فروشگاه</h2></div></header>
-                        <div class="card-body"><p>نمایی که مشتری از این کالا می‌بیند، حتی اگر کالا هنوز پیش‌نویس باشد.</p><a class="primary-action" href="/admin/catalog/products/preview/@Id" target="_blank" rel="noopener">باز کردن پیش‌نمایش در صفحه کامل</a><iframe class="storefront-preview" src="/admin/catalog/products/preview/@Id" title="پیش‌نمایش کالا در ویترین"></iframe></div>
-                        <footer class="step-actions"><button class="secondary-action" type="button" @onclick="() => GoToStep(4)">مرحله قبل</button><a class="primary-action" href="/admin/catalog/products">پایان و بازگشت به کالاها</a></footer>
+                        <header><span><MudIcon Icon="@Icons.Material.Outlined.Visibility" /></span><div><span class="section-kicker">مرحله ۵ از ۵</span><h2>بررسی و انتشار</h2></div></header>
+                        <div class="card-body">
+                            @if (_data.MissingRequirements.Count > 0)
+                            {
+                                <h3>موارد لازم برای انتشار</h3>
+                                <ul class="publication-requirements">
+                                    @foreach (var requirement in _data.MissingRequirements) { <li>@requirement</li> }
+                                </ul>
+                                <MudStack Row="true" Wrap="Wrap.Wrap">
+                                    <button class="secondary-action" type="button" @onclick="() => GoToStep(2)">مشخصات و قیمت‌گذاری</button>
+                                    <button class="secondary-action" type="button" @onclick="() => GoToStep(3)">تصاویر</button>
+                                    <button class="secondary-action" type="button" @onclick="() => GoToStep(4)">وزن و موجودی</button>
+                                </MudStack>
+                            }
+                            else if (_data.Product.Status != "active")
+                            {
+                                <p>کالا آماده انتشار است.</p>
+                            }
+                            <a class="secondary-action preview-link" href="/admin/catalog/products/preview/@Id" target="_blank" rel="noopener">باز کردن پیش‌نمایش در صفحه کامل</a>
+                            <iframe class="storefront-preview" src="/admin/catalog/products/preview/@Id" title="پیش‌نمایش کالا در ویترین" loading="lazy"></iframe>
+                        </div>
+                        <footer class="step-actions">
+                            <a class="secondary-action" href="/admin/catalog/products">بازگشت به کالاها</a>
+                            @if (_data.Product.Status != "active" && _data.MissingRequirements.Count == 0)
+                            {
+                                <form method="post" action="/account/catalog/products/publish" data-enhance="false">
+                                    <AntiforgeryToken /><input type="hidden" name="Id" value="@Id" />
+                                    <input type="hidden" name="RowVersion" value="@_data.Product.RowVersion" />
+                                    <button class="primary-action" type="submit">انتشار در فروشگاه</button>
+                                </form>
+                            }
+                        </footer>
                     </article>
                 }
             </main>
 
-            <aside><div class="summary-card"><div class="summary-visual">@if (_data.Images.FirstOrDefault(x => x.IsPrimary) is { } primaryImage) { <img src="/catalog-assets/images/@primaryImage.Id" alt="" /> } else { <MudIcon Icon="@Icons.Material.Outlined.Diamond" /> }</div><span class="summary-label">پیش‌نمایش اطلاعات</span><h2>@(string.IsNullOrWhiteSpace(_data.Product.Title) ? "کالای بدون نام" : _data.Product.Title)</h2><p>@(string.IsNullOrWhiteSpace(_data.Product.Code) ? "هنوز کدی ثبت نشده" : _data.Product.Code)</p><dl><div><dt>الگو</dt><dd>@CurrentTypeName</dd></div><div><dt>تصاویر</dt><dd>@_data.Images.Count</dd></div><div><dt>تنوع‌ها</dt><dd>@_data.Variants.Count</dd></div><div><dt>موجودی</dt><dd>@AvailableQuantity</dd></div></dl><div class="progress-copy"><span>تکمیل ساخت کالا</span><strong>@CompletionPercent٪</strong></div><div class="progress-track"><i style="width:@CompletionPercent%"></i></div></div></aside>
+            <aside><div class="summary-card"><div class="summary-visual">@if (_data.Images.FirstOrDefault(x => x.IsPrimary) is { } primaryImage) { <img src="/catalog-assets/images/@primaryImage.Id" alt="" /> } else { <MudIcon Icon="@Icons.Material.Outlined.Diamond" /> }</div><span class="summary-label">پیش‌نمایش اطلاعات</span><h2>@(string.IsNullOrWhiteSpace(_data.Product.Title) ? "کالای بدون نام" : _data.Product.Title)</h2><p>@(string.IsNullOrWhiteSpace(_data.Product.Code) ? "هنوز کدی ثبت نشده" : _data.Product.Code)</p><dl><div><dt>الگو</dt><dd>@CurrentTypeName</dd></div><div><dt>تصاویر</dt><dd>@_data.Images.Count</dd></div><div><dt>تنوع‌ها</dt><dd>@_data.Variants.Count</dd></div><div><dt>موجودی</dt><dd>@AvailableQuantity</dd></div></dl></div></aside>
         </div>
     }
 </section>

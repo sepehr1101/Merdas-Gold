@@ -140,7 +140,10 @@ public sealed class OrderService(IDbContextFactory<MerdasGoldDbContext> factory,
         return await db.Set<Order>().AsNoTracking().Include(x => x.Lines).Include(x => x.Events).AsSplitQuery()
             .SingleOrDefaultAsync(x => x.Id == id && x.CustomerId == customer);
     }
-    public async Task<List<Order>> AdminListAsync(OrderStatus? status, string search, int page, bool needsAction = false)
+    internal const int AdminPageSize = 25;
+
+    public async Task<List<Order>> AdminListAsync(OrderStatus? status, string search, int page, bool needsAction = false,
+        bool includeNextPageMarker = false)
     {
         await session.RequireAdminAsync();
         await using var db = await factory.CreateDbContextAsync();
@@ -158,7 +161,8 @@ public sealed class OrderService(IDbContextFactory<MerdasGoldDbContext> factory,
             query = query.Where(x => x.Number.Contains(codeOrMobile) || x.Mobile.Contains(codeOrMobile) || x.Recipient.Contains(search));
         }
         var ordered = needsAction ? query.OrderBy(x => x.ReservationExpiresUtc) : query.OrderByDescending(x => x.CreatedUtc);
-        return await ordered.ThenBy(x => x.Id).Skip(Math.Max(0, page) * 25).Take(25).ToListAsync();
+        return await ordered.ThenBy(x => x.Id).Skip(Math.Max(0, page) * AdminPageSize)
+            .Take(AdminPageSize + (includeNextPageMarker ? 1 : 0)).ToListAsync();
     }
     public async Task<Order?> AdminOrderAsync(Guid id)
     {

@@ -23,7 +23,7 @@ public static partial class CatalogEndpoints
             await antiforgery.ValidateRequestAsync(context.HttpContext);
             return await next(context);
         });
-        group.MapPost("/products/save",SaveProductAsync); group.MapPost("/variants/save",SaveVariantAsync);
+        group.MapPost("/products/save",SaveProductAsync); group.MapPost("/products/publish",PublishProductAsync); group.MapPost("/variants/save",SaveVariantAsync);
         group.MapPost("/categories/save",SaveCategoryAsync); group.MapPost("/tags/save",SaveTagAsync); group.MapPost("/types/save",SaveTypeAsync); group.MapPost("/attributes/save",SaveAttributeAsync); group.MapPost("/images/save",SaveImageAsync);
         group.MapPost("/categories/delete",DeleteCategoryAsync); group.MapPost("/tags/delete",DeleteTagAsync); group.MapPost("/types/delete",DeleteTypeAsync); group.MapPost("/attributes/delete",DeleteAttributeAsync);
         group.MapPost("/images/delete", DeleteImageAsync);
@@ -35,17 +35,88 @@ public static partial class CatalogEndpoints
 
     private static async Task<IResult> SaveProductAsync(HttpContext context,UserManager<ApplicationUser> users,CatalogService service)
     {
-        var form=await context.Request.ReadFormAsync(context.RequestAborted);var feeText=Text(form,"MakingFeePercent");var profitText=Text(form,"SellerProfitPercent");
-        if(!decimal.TryParse(feeText,System.Globalization.NumberStyles.Number,System.Globalization.CultureInfo.InvariantCulture,out var feePercent)
-            || !decimal.TryParse(profitText,System.Globalization.NumberStyles.Number,System.Globalization.CultureInfo.InvariantCulture,out var profitPercent))return Redirect("/admin/catalog/products","invalid");
-        var model=new ProductEditModel{Id=Int(form,"Id"),Title=Text(form,"Title"),Slug=Text(form,"Slug"),Code=Text(form,"Code"),ShortDescription=Text(form,"ShortDescription"),Description=Text(form,"Description"),MakingFeePercent=feePercent,SellerProfitPercent=profitPercent,ProductTypeId=Int(form,"ProductTypeId"),PrimaryCategoryId=NullableInt(form,"PrimaryCategoryId"),Status=Text(form,"Status"),IsFeatured=Checked(form,"IsFeatured"),RowVersion=Text(form,"RowVersion")};
-        if(string.IsNullOrWhiteSpace(model.Title)||model.Title.Length>250||string.IsNullOrWhiteSpace(model.Slug)||model.Slug.Length>280||model.Slug.Contains(' ')||string.IsNullOrWhiteSpace(model.Code)||model.Code.Length>80||model.Status is not("draft" or "active" or "archived"))return Redirect("/admin/catalog/products","invalid");
-        var values=Fields(form,"attribute-");var tags=Ids(form,"tag-");var result=await service.SaveProductAsync(model,values,tags,await ActorAsync(context,users),context.RequestAborted);if(result.Result==CatalogSaveResult.Saved)return Results.LocalRedirect($"/admin/catalog/products/edit/{result.Id}?step={Math.Clamp(Int(form,"NextStep"), 1, 5)}&status=saved");if(result.Result==CatalogSaveResult.NotReady&&model.Id>0)return Results.LocalRedirect($"/admin/catalog/products/edit/{model.Id}?step=1&error=not-ready");return Results.LocalRedirect($"/admin/catalog/products{Error(result.Result)}");
+        var form = await context.Request.ReadFormAsync(context.RequestAborted);
+        bool inPlace = context.Request.Headers["X-Product-Editor"] == "1";
+        int id = Int(form, "Id");
+        int step = Math.Clamp(Int(form, "CurrentStep"), 1, 2);
+        int next = Math.Clamp(Int(form, "NextStep"), 1, 5);
+        var errors = new Dictionary<string, string>();
+        if (!TryOptionalPercent(Text(form, "MakingFeePercent"), out var fee))
+            errors["MakingFeePercent"] = "اجرت باید عددی بین صفر و ۱۰۰ باشد.";
+        if (!TryOptionalPercent(Text(form, "SellerProfitPercent"), out var profit))
+            errors["SellerProfitPercent"] = "سود باید عددی بین صفر و ۱۰۰ باشد.";
+
+        var model = new ProductEditModel
+        {
+            Id = id, Title = Text(form, "Title"), Code = Text(form, "Code"), Slug = Text(form, "Slug"),
+            ShortDescription = Text(form, "ShortDescription"), Description = Text(form, "Description"),
+            MakingFeePercent = fee, SellerProfitPercent = profit, PrimaryCategoryId = NullableInt(form, "PrimaryCategoryId"),
+            Status = Text(form, "Status"), IsFeatured = Checked(form, "IsFeatured"), RowVersion = Text(form, "RowVersion")
+        };
+        if (model.Title.Length is 0 or > 250) errors["Title"] = "نام کالا را حداکثر در ۲۵۰ نویسه وارد کنید.";
+        if (model.Code.Length is 0 or > 80) errors["Code"] = "کد کالا را حداکثر در ۸۰ نویسه وارد کنید.";
+        if (model.Slug.Length > 280 || model.Slug.Any(char.IsWhiteSpace)) errors["Slug"] = "نشانی کالا باید بدون فاصله و حداکثر ۲۸۰ نویسه باشد.";
+        if (model.PrimaryCategoryId is null or <= 0) errors["PrimaryCategoryId"] = "یک دسته‌بندی انتخاب کنید.";
+        if (model.ShortDescription.Length > 700) errors["ShortDescription"] = "توضیح کوتاه حداکثر ۷۰۰ نویسه است.";
+        if (model.Status is not ("draft" or "active" or "archived") || (id == 0 && model.Status != "draft"))
+            errors["Status"] = "وضعیت کالا معتبر نیست.";
+        if (errors.Count != 0) return Failure("invalid", "موارد مشخص‌شده را بررسی کنید.");
+
+        var result = await service.SaveProductAsync(model, Fields(form, "attribute-"), Ids(form, "tag-"),
+            await ActorAsync(context, users), context.RequestAborted);
+        if (result.Result == CatalogSaveResult.Saved)
+        {
+            string redirect = $"/admin/catalog/products/edit/{result.Id}?step={next}&status=saved";
+            return inPlace ? Results.Json(new { redirect }) : Results.LocalRedirect(redirect);
+        }
+
+        switch (result.Result)
+        {
+            case CatalogSaveResult.DuplicateCode:
+                errors["Code"] = "این کد برای کالای دیگری ثبت شده است.";
+                break;
+            case CatalogSaveResult.DuplicateSlug:
+                errors["Slug"] = "این نشانی برای کالای دیگری ثبت شده است. نشانی دیگری وارد کنید.";
+                break;
+            case CatalogSaveResult.Conflict:
+                return Failure("conflict", "کالا هم‌زمان تغییر کرده است. پیش از تلاش مجدد، نسخه تازه را بررسی کنید.");
+            case CatalogSaveResult.NotReady:
+                return Failure("not-ready", "شرایط فروش کامل نیست. موارد لازم را در مرحله انتشار بررسی کنید.");
+        }
+        return Failure("invalid", errors.Count > 0 ? "موارد مشخص‌شده را بررسی کنید." : "ذخیره کالا انجام نشد. اطلاعات را بررسی کنید.");
+
+        IResult Failure(string error, string message)
+        {
+            if (inPlace) return Results.Json(new { errors, message }, statusCode: StatusCodes.Status422UnprocessableEntity);
+            string path = id > 0 ? $"/admin/catalog/products/edit/{id}?step={step}" : $"/admin/catalog/products/new?step={step}";
+            return Redirect(path, error, true);
+        }
+    }
+
+    private static bool TryOptionalPercent(string text, out decimal? value)
+    {
+        value = null;
+        if (text.Length == 0) return true;
+        if (!decimal.TryParse(text, NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign,
+                CultureInfo.InvariantCulture, out decimal parsed) || parsed is < 0 or > 100)
+            return false;
+        value = parsed;
+        return true;
+    }
+
+    private static async Task<IResult> PublishProductAsync(HttpContext context, UserManager<ApplicationUser> users, CatalogService service)
+    {
+        var form = await context.Request.ReadFormAsync(context.RequestAborted);
+        int id = Int(form, "Id");
+        if (id <= 0) return Redirect("/admin/catalog/products", "invalid");
+        var result = await service.PublishProductAsync(id, Text(form, "RowVersion"),
+            await ActorAsync(context, users), context.RequestAborted);
+        return Results.LocalRedirect($"/admin/catalog/products/edit/{id}?step=5{ResultQuery(result, "published", true)}");
     }
 
     private static async Task<IResult> SaveVariantAsync(HttpContext context,UserManager<ApplicationUser> users,CatalogService service)
     {
-        var form=await context.Request.ReadFormAsync(context.RequestAborted);var productId=Int(form,"ProductId");var title=Text(form,"Title");var weight=Decimal(form,"ExactGoldWeightGrams");var validQuantity=int.TryParse(Text(form,"Quantity"),out var quantity);var status=Text(form,"Status");if(productId<=0||string.IsNullOrWhiteSpace(title)||weight<=0||!validQuantity||quantity<0||status is not("available" or "unavailable"))return Results.LocalRedirect($"/admin/catalog/products/edit/{productId}?step=4&error=variant-invalid");
+        var form=await context.Request.ReadFormAsync(context.RequestAborted);var productId=Int(form,"ProductId");var title=Text(form,"Title");if (title.Length == 0 && Checked(form, "DefaultTitle")) title = "مدل اصلی";var weight=Decimal(form,"ExactGoldWeightGrams");var validQuantity=int.TryParse(Text(form,"Quantity"),out var quantity);var status=Text(form,"Status");if(productId<=0||string.IsNullOrWhiteSpace(title)||weight<=0||!validQuantity||quantity<0||status is not("available" or "unavailable"))return Results.LocalRedirect($"/admin/catalog/products/edit/{productId}?step=4&error=variant-invalid");
         var result=await service.SaveVariantAsync(productId,Int(form,"Id"),title,Text(form,"SizeValue"),weight,quantity,status,Int(form,"DisplayOrder"),Checked(form,"IsActive"),Text(form,"RowVersion"),Fields(form,"attribute-"),await ActorAsync(context,users),context.RequestAborted);return Results.LocalRedirect($"/admin/catalog/products/edit/{productId}?step=4{ResultQuery(result,"variant-saved",true)}");
     }
 

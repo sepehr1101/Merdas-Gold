@@ -1,0 +1,10 @@
+{
+  "name": "merdasgold-browser-tests",
+  "private": true,
+  "scripts": {
+    "test": "node --test product-editor.test.cjs"
+  },
+  "devDependencies": {
+    "playwright": "1.61.1"
+  }
+}

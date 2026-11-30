@@ -5,100 +5,103 @@
 @using MerdasGold.Features.Sms.Services
 @using MerdasGold.Features.Orders.Entities
 @inject SmsSettingsService Service
+@inject ILogger<SmsSettingsPage> Logger
 
 <PageTitle>تنظیمات پیامک | مرداس گلد</PageTitle>
 <section class="sms-page">
     <AdminSectionHeader ParentHref="/admin/settings" ParentTitle="تنظیمات" Title="پیامک و اعلان‌ها" Subtitle="مدیریت اتصال sms.ir، کد ورود و پیامک‌های سفارش" />
-    @if (_notice is not null)
-    {
-        <MudAlert Severity="@(_error ? Severity.Error : Severity.Success)" Class="mb-4" role="status">@_notice</MudAlert>
-    }
-    @if (_settings is null)
-    {
-        <MudProgressLinear Indeterminate="true" aria-label="بارگذاری تنظیمات پیامک" />
-    }
-    else
-    {
-        <MudPaper Outlined="true" Elevation="0" Class="pa-4 mb-4">
-            <MudText Typo="Typo.h6">اتصال به sms.ir</MudText>
-            <MudText Typo="Typo.body2" Class="mb-4">کلید از بخش برنامه‌نویسان پنل sms.ir دریافت می‌شود. خالی گذاشتن کلید، مقدار ذخیره‌شده را حفظ می‌کند.</MudText>
-            <div class="sms-fields">
-                <MudTextField T="string" @bind-Value="_key" Label="کلید API جدید" InputType="InputType.Password" Variant="Variant.Outlined" Disabled="_busy"
-                              HelperText="@(_settings.ProtectedApiKey.Length > 0 ? "کلید قبلاً ذخیره شده است." : "هنوز کلیدی ذخیره نشده است.")" MaxLength="256" dir="ltr" autocomplete="new-password" />
-                <MudTextField T="string" @bind-Value="_settings.SenderLine" Label="سرشماره ارسال" Variant="Variant.Outlined" MaxLength="20" dir="ltr" Disabled="_busy" />
+    <MudTabs KeepPanelsAlive="true" ApplyEffectsToContainer="true">
+        <MudTabPanel Text="تاریخچه پیامک‌ها">
+            <div class="mt-4">
+                <MudText Typo="Typo.body2" Class="mb-3">وضعیت جدول، نتیجه درخواست ارسال از sms.ir را نشان می‌دهد. برای پیگیری تحویل به گوشی از شناسه پیامک استفاده کنید.</MudText>
+                @if (_historyError is not null)
+                {
+                    <MudAlert Severity="Severity.Error" Class="mb-3" role="alert">@_historyError</MudAlert>
+                }
+                <DataGridToolbar @bind-SearchText="_search" SearchLabel="موبایل، شماره سفارش یا کد رهگیری"
+                                 SearchDirection="ltr" SearchMaxLength="100" SearchRequested="SearchAsync"
+                                 ClearRequested="ClearSearchAsync" CanClear="@(!string.IsNullOrEmpty(_search) || _activeSearch.Length > 0)"
+                                 RefreshRequested="RefreshAsync" Busy="_historyLoading" />
+                <MudTable Items="_history.Messages" Loading="_historyLoading" Dense="true" Hover="true" Elevation="0" Breakpoint="Breakpoint.Md">
+                    <HeaderContent>
+                        <MudTh>زمان</MudTh><MudTh>موبایل</MudTh><MudTh>پیام</MudTh><MudTh>وضعیت</MudTh><MudTh>شناسه سرویس / سرشماره</MudTh>
+                    </HeaderContent>
+                    <RowTemplate>
+                        <MudTd DataLabel="زمان">@OrderFlow.DateLabel(context.CreatedUtc)</MudTd>
+                        <MudTd DataLabel="موبایل"><span dir="ltr">@context.Mobile</span></MudTd>
+                        <MudTd DataLabel="پیام"><span class="sms-body">@context.Body</span></MudTd>
+                        <MudTd DataLabel="وضعیت">@StateLabel(context.State)<br />@context.Result</MudTd>
+                        <MudTd DataLabel="شناسه سرویس / سرشماره"><span dir="ltr">@(context.ProviderMessageId?.ToString() ?? "—") / @context.SenderLine</span></MudTd>
+                    </RowTemplate>
+                    <NoRecordsContent>
+                        <MudText>@(_historyError is not null ? "فهرست در دسترس نیست." : _activeSearch.Length == 0 ? "هنوز پیامک فروشی ثبت نشده است." : "پیامکی با این مشخصات پیدا نشد.")</MudText>
+                    </NoRecordsContent>
+                </MudTable>
+                <AdminListPager Page="_historyPage" HasNext="_history.HasNext" Busy="_historyLoading"
+                                PreviousRequested="PreviousPageAsync" NextRequested="NextPageAsync" />
             </div>
-            <MudSwitch T="bool" @bind-Value="_settings.Enabled" Color="Color.Primary" Label="فعال‌سازی ارسال پیامک" Disabled="_busy" />
-            <MudSwitch T="bool" @bind-Value="_settings.OtpEnabled" Color="Color.Primary" Label="ارسال کد ورود (OTP)" Disabled="_busy" />
-            <MudSwitch T="bool" @bind-Value="_settings.SalesEnabled" Color="Color.Primary" Label="اطلاع‌رسانی ثبت و تغییر وضعیت سفارش" Disabled="_busy" />
-            <MudAlert Severity="Severity.Info" Class="my-4">کد ورود و پیامک‌های فروش از همین سرشماره ارسال می‌شوند. برای شماره‌های دارای مسدودی تبلیغاتی، خط باید در sms.ir خدماتی شده باشد.</MudAlert>
-            <div class="sms-actions">
-                <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="SaveAsync">ذخیره تنظیمات</MudButton>
-                <MudButton Variant="Variant.Outlined" Disabled="_busy" OnClick="CheckAsync">بررسی اتصال ذخیره‌شده</MudButton>
+        </MudTabPanel>
+        <MudTabPanel Text="تنظیمات و ارسال آزمایشی">
+            <div class="mt-4">
+                @if (_notice is not null)
+                {
+                    <MudAlert Severity="@(_error ? Severity.Error : Severity.Success)" Class="mb-4" role="status">@_notice</MudAlert>
+                }
+                @if (_settings is not null)
+                {
+                    <MudPaper Outlined="true" Elevation="0" Class="pa-4 mb-4">
+                        <MudText Typo="Typo.h6">اتصال به sms.ir</MudText>
+                        <MudText Typo="Typo.body2" Class="mb-4">کلید از بخش برنامه‌نویسان پنل sms.ir دریافت می‌شود. خالی گذاشتن کلید، مقدار ذخیره‌شده را حفظ می‌کند.</MudText>
+                        <div class="sms-fields">
+                            <MudTextField T="string" @bind-Value="_key" Label="کلید API جدید" InputType="InputType.Password" Variant="Variant.Outlined" Disabled="_busy"
+                                          HelperText="@(_settings.ProtectedApiKey.Length > 0 ? "کلید قبلاً ذخیره شده است." : "هنوز کلیدی ذخیره نشده است.")" MaxLength="256" dir="ltr" autocomplete="new-password" />
+                            <MudTextField T="string" @bind-Value="_settings.SenderLine" Label="سرشماره ارسال" Variant="Variant.Outlined" MaxLength="20" dir="ltr" Disabled="_busy" />
+                        </div>
+                        <MudSwitch T="bool" @bind-Value="_settings.Enabled" Color="Color.Primary" Label="فعال‌سازی ارسال پیامک" Disabled="_busy" />
+                        <MudSwitch T="bool" @bind-Value="_settings.OtpEnabled" Color="Color.Primary" Label="ارسال کد ورود (OTP)" Disabled="_busy" />
+                        <MudSwitch T="bool" @bind-Value="_settings.SalesEnabled" Color="Color.Primary" Label="اطلاع‌رسانی ثبت و تغییر وضعیت سفارش" Disabled="_busy" />
+                        <MudAlert Severity="Severity.Info" Class="my-4">کد ورود و پیامک‌های فروش از همین سرشماره ارسال می‌شوند. برای شماره‌های دارای مسدودی تبلیغاتی، خط باید در sms.ir خدماتی شده باشد.</MudAlert>
+                        <div class="sms-actions">
+                            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="SaveAsync">ذخیره تنظیمات</MudButton>
+                            <MudButton Variant="Variant.Outlined" Disabled="_busy" OnClick="CheckAsync">بررسی اتصال ذخیره‌شده</MudButton>
+                        </div>
+                        <MudText Typo="Typo.body2" Class="mt-3">بررسی اتصال پیامکی ارسال نمی‌کند و فقط دسترسی API را بررسی می‌کند.</MudText>
+                    </MudPaper>
+                    <MudPaper Outlined="true" Elevation="0" Class="pa-4 mb-4">
+                        <MudText Typo="Typo.h6">ارسال آزمایشی</MudText>
+                        <MudText Typo="Typo.body2" Class="mb-3">یک پیامک واقعی با کلید و سرشماره ذخیره‌شده ارسال می‌شود. می‌توانید این کار را پیش از فعال‌سازی ارسال خودکار انجام دهید.</MudText>
+                        <div class="sms-actions">
+                            <MudTextField T="string" @bind-Value="_testMobile" Label="شماره موبایل گیرنده" Variant="Variant.Outlined"
+                                          Immediate="true" MaxLength="13" dir="ltr" Disabled="_busy" InputMode="InputMode.tel" autocomplete="off" />
+                            <MudButton Variant="Variant.Outlined" Color="Color.Primary"
+                                       Disabled="@(_busy || string.IsNullOrWhiteSpace(_testMobile))" OnClick="SendTestAsync">ارسال پیامک آزمایشی</MudButton>
+                        </div>
+                        @if (_testNotice is not null)
+                        {
+                            <MudAlert Severity="_testSeverity" Class="mt-3" role="status">@_testNotice</MudAlert>
+                        }
+                    </MudPaper>
+                }
+                else if (_busy)
+                {
+                    <MudProgressLinear Indeterminate="true" aria-label="بارگذاری تنظیمات پیامک" />
+                }
+                else
+                {
+                    <MudButton Variant="Variant.Outlined" OnClick="LoadSettingsAsync">تلاش مجدد</MudButton>
+                }
             </div>
-            <MudText Typo="Typo.body2" Class="mt-3">بررسی اتصال پیامکی ارسال نمی‌کند و فقط دسترسی API را بررسی می‌کند.</MudText>
-        </MudPaper>
-        <MudPaper Outlined="true" Elevation="0" Class="pa-4 mb-4">
-            <MudText Typo="Typo.h6">ارسال آزمایشی</MudText>
-            <MudText Typo="Typo.body2" Class="mb-3">یک پیامک واقعی با کلید و سرشماره ذخیره‌شده ارسال می‌شود. می‌توانید این کار را پیش از فعال‌سازی ارسال خودکار انجام دهید.</MudText>
-            <div class="sms-actions">
-                <MudTextField T="string" @bind-Value="_testMobile" Label="شماره موبایل گیرنده" Variant="Variant.Outlined"
-                              Immediate="true" MaxLength="13" dir="ltr" Disabled="_busy" InputMode="InputMode.tel" autocomplete="off" />
-                <MudButton Variant="Variant.Outlined" Color="Color.Primary"
-                           Disabled="@(_busy || string.IsNullOrWhiteSpace(_testMobile))" OnClick="SendTestAsync">ارسال پیامک آزمایشی</MudButton>
-            </div>
-            @if (_testNotice is not null)
-            {
-                <MudAlert Severity="_testSeverity" Class="mt-3" role="status">@_testNotice</MudAlert>
-            }
-        </MudPaper>
-        <MudPaper Outlined="true" Elevation="0" Class="pa-4">
-            <div class="sms-actions mb-3">
-                <MudText Typo="Typo.h6">تاریخچه پیامک‌های فروش</MudText>
-                <MudButton Disabled="_busy" OnClick="RefreshAsync" StartIcon="@Icons.Material.Outlined.Refresh">به‌روزرسانی</MudButton>
-            </div>
-            <form class="sms-actions mb-3" @onsubmit="SearchAsync" @onsubmit:preventDefault>
-                <div class="sms-search-field">
-                    <MudTextField T="string" @bind-Value="_search" Label="موبایل گیرنده، شماره سفارش یا کد رهگیری مرسوله"
-                                  Variant="Variant.Outlined" Immediate="true" MaxLength="100" dir="ltr" Disabled="_busy" />
-                </div>
-                <MudButton ButtonType="ButtonType.Submit" Color="Color.Primary" Variant="Variant.Filled"
-                           StartIcon="@Icons.Material.Outlined.Search" Disabled="_busy">جست‌وجو</MudButton>
-                <MudButton Disabled="@(_busy || (string.IsNullOrEmpty(_search) && _activeSearch.Length == 0))"
-                           OnClick="ClearSearchAsync">پاک‌کردن جست‌وجو</MudButton>
-            </form>
-            <MudText Typo="Typo.body2" Class="mb-3">پذیرش سرویس به معنی تحویل به گوشی نیست. پیامک‌های با نتیجه نامشخص خودکار تکرار نمی‌شوند. کدهای ورود در این فهرست ذخیره نمی‌شوند.</MudText>
-            <MudTable Items="_history.Messages" Dense="true" Hover="true" Elevation="0" Breakpoint="Breakpoint.Sm">
-                <HeaderContent>
-                    <MudTh>زمان</MudTh><MudTh>موبایل</MudTh><MudTh>پیام</MudTh><MudTh>وضعیت</MudTh><MudTh>شناسه سرویس / سرشماره</MudTh>
-                </HeaderContent>
-                <RowTemplate>
-                    <MudTd DataLabel="زمان">@OrderFlow.DateLabel(context.CreatedUtc)</MudTd>
-                    <MudTd DataLabel="موبایل"><span dir="ltr">@context.Mobile</span></MudTd>
-                    <MudTd DataLabel="پیام"><span class="sms-body">@context.Body</span></MudTd>
-                    <MudTd DataLabel="وضعیت">@StateLabel(context.State)<br />@context.Result</MudTd>
-                    <MudTd DataLabel="شناسه سرویس / سرشماره"><span dir="ltr">@(context.ProviderMessageId?.ToString() ?? "—") / @context.SenderLine</span></MudTd>
-                </RowTemplate>
-                <NoRecordsContent>
-                    <MudText>@(_activeSearch.Length == 0 ? "هنوز پیامک فروشی ثبت نشده است." : "پیامکی با این مشخصات پیدا نشد.")</MudText>
-                </NoRecordsContent>
-            </MudTable>
-            @if (_historyPage > 0 || _history.HasNext)
-            {
-                <div class="sms-actions mt-3">
-                    <MudButton Disabled="@(_busy || _historyPage == 0)" OnClick="PreviousPageAsync">صفحه قبل</MudButton>
-                    <MudText Typo="Typo.body2">صفحه @(_historyPage + 1)</MudText>
-                    <MudButton Disabled="@(_busy || !_history.HasNext)" OnClick="NextPageAsync">صفحه بعد</MudButton>
-                </div>
-            }
-        </MudPaper>
-    }
+        </MudTabPanel>
+    </MudTabs>
 </section>
 
 @code {
     private SmsSettings? _settings;
     private SmsHistoryPage _history = new([], false);
     private int _historyPage;
-    private string _search = "";
+    private string? _search;
+    private bool _historyLoading;
+    private string? _historyError;
     private string _activeSearch = "";
     private string _key = "";
     private string _testMobile = "";
@@ -106,11 +109,9 @@
     private Severity _testSeverity;
     private string? _notice;
     private bool _busy, _error;
-    protected override async Task OnInitializedAsync() => await RunAsync(async () =>
-    {
-        _settings = await Service.LoadAsync();
-        await LoadHistoryAsync("", 0);
-    });
+    protected override Task OnInitializedAsync() => Task.WhenAll(RefreshAsync(), LoadSettingsAsync());
+
+    private Task LoadSettingsAsync() => RunAsync(async () => _settings = await Service.LoadAsync());
     private async Task SaveAsync() => await RunAsync(async () =>
     {
         await Service.SaveAsync(_settings!, _key);
@@ -139,21 +140,37 @@
             _testNotice = error.Message;
         }
     });
-    private Task SearchAsync() => RunAsync(() => LoadHistoryAsync(_search?.Trim() ?? "", 0));
-    private Task ClearSearchAsync() => RunAsync(async () =>
+    private Task SearchAsync() => LoadHistoryAsync(_search?.Trim() ?? "", 0);
+
+    private Task ClearSearchAsync()
     {
-        await LoadHistoryAsync("", 0);
         _search = "";
-    });
-    private Task RefreshAsync() => RunAsync(() => LoadHistoryAsync(_activeSearch, _historyPage));
-    private Task PreviousPageAsync() => RunAsync(() => LoadHistoryAsync(_activeSearch, _historyPage - 1));
-    private Task NextPageAsync() => RunAsync(() => LoadHistoryAsync(_activeSearch, _historyPage + 1));
+        return LoadHistoryAsync("", 0);
+    }
+
+    private Task RefreshAsync() => LoadHistoryAsync(_activeSearch, _historyPage);
+    private Task PreviousPageAsync() => LoadHistoryAsync(_activeSearch, _historyPage - 1);
+    private Task NextPageAsync() => LoadHistoryAsync(_activeSearch, _historyPage + 1);
 
     private async Task LoadHistoryAsync(string search, int page)
     {
-        _history = await Service.HistoryAsync(search, page);
-        _activeSearch = search;
-        _historyPage = page;
+        if (_historyLoading)
+            return;
+
+        _historyLoading = true;
+        _historyError = null;
+        try
+        {
+            _history = await Service.HistoryAsync(search, page);
+            _activeSearch = search;
+            _historyPage = page;
+        }
+        catch (Exception error)
+        {
+            Logger.LogError(error, "Unable to load sales SMS history");
+            _historyError = "دریافت تاریخچه پیامک‌ها ممکن نشد. دوباره تازه‌سازی کنید.";
+        }
+        finally { _historyLoading = false; }
     }
 
     private async Task RunAsync(Func<Task> action)
@@ -168,6 +185,12 @@
         }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException)
         { _error = true; _notice = error.Message; }
+        catch (Exception error)
+        {
+            Logger.LogError(error, "Unable to complete SMS settings action");
+            _error = true;
+            _notice = "انجام عملیات ممکن نشد. دوباره تلاش کنید.";
+        }
         finally { _busy = false; }
     }
     private static string StateLabel(SmsState state) => state switch

@@ -13,19 +13,11 @@
     <MudButton Variant="@(_needsAction ? Variant.Outlined : Variant.Filled)" Color="Color.Primary"
                aria-pressed="@(_needsAction ? "false" : "true")" Disabled="_loading" OnClick="@(() => SetQueueAsync(false))">همه سفارش‌ها</MudButton>
 </MudStack>
-<MudStack Row="true" Wrap="Wrap.Wrap" Class="mb-4" AlignItems="AlignItems.Center">
-    <MudTextField @bind-Value="_search" Label="جستجو: کد، گیرنده یا موبایل" Variant="Variant.Outlined" Margin="Margin.Dense" />
-    @if (!_needsAction)
-    {
-        <MudSelect T="OrderStatus?" @bind-Value="_status" Label="وضعیت" Variant="Variant.Outlined" Margin="Margin.Dense">
-            <MudSelectItem T="OrderStatus?" Value="@((OrderStatus?)null)">همه وضعیت‌ها</MudSelectItem>
-            @foreach (var status in Enum.GetValues<OrderStatus>()) { <MudSelectItem T="OrderStatus?" Value="@((OrderStatus?)status)">@OrderFlow.Label(status)</MudSelectItem> }
-        </MudSelect>
-    }
-    <MudButton OnClick="SearchAsync" Variant="Variant.Filled" Color="Color.Primary" Disabled="_loading">جستجو</MudButton>
-    <MudButton OnClick="LoadAsync" Disabled="_loading" StartIcon="@Icons.Material.Outlined.Refresh">تازه‌سازی</MudButton>
-</MudStack>
-@if (_error is not null) { <MudAlert Severity="Severity.Error" Class="mb-3">@_error</MudAlert> }
+@if (_error is not null) { <MudAlert Severity="Severity.Error" Class="mb-3" role="alert">@_error</MudAlert> }
+<DataGridToolbar @bind-SearchText="_search" SearchLabel="شماره سفارش، گیرنده یا موبایل"
+                 SearchRequested="SearchAsync" ClearRequested="ClearSearchAsync"
+                 CanClear="@(!string.IsNullOrEmpty(_search) || _activeSearch.Length > 0)"
+                 RefreshRequested="LoadAsync" Busy="_loading" Criteria="@(_needsAction ? null : StatusFilter)" />
 <MudTable Items="_items" Loading="_loading" Dense="true" Hover="true" Elevation="0" Breakpoint="Breakpoint.Md">
     <HeaderContent>
         <MudTh>گیرنده</MudTh><MudTh>مبلغ قطعات</MudTh><MudTh>روش تحویل</MudTh>
@@ -57,33 +49,67 @@
     </RowTemplate>
     <NoRecordsContent>@(_error is not null ? "فهرست در دسترس نیست." : _needsAction ? "رزرو نیازمند اقدامی پیدا نشد." : "سفارشی پیدا نشد.")</NoRecordsContent>
 </MudTable>
-<MudStack Row="true" Class="mt-4"><MudButton Disabled="@(_page == 0 || _loading)" OnClick="PreviousAsync">قبلی</MudButton><MudText>صفحه @(_page + 1)</MudText><MudButton Disabled="@(_items.Count < 25 || _loading)" OnClick="NextAsync">بعدی</MudButton></MudStack>
+<AdminListPager Page="_page" HasNext="_hasNext" Busy="_loading"
+                PreviousRequested="PreviousAsync" NextRequested="NextAsync" />
+
 @code {
     private List<Order> _items = [];
-    private string _search = "";
+    private string? _search;
     private OrderStatus? _status;
+    private string _activeSearch = "";
+    private OrderStatus? _activeStatus;
     private int _page;
+    private bool _hasNext;
     private bool _loading;
     private bool _needsAction = true;
     private string? _error;
+    private RenderFragment StatusFilter => @<MudSelect T="OrderStatus?" @bind-Value="_status" Label="وضعیت"
+                                                        Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="_loading">
+        <MudSelectItem T="OrderStatus?" Value="@((OrderStatus?)null)">همه وضعیت‌ها</MudSelectItem>
+        @foreach (var status in Enum.GetValues<OrderStatus>())
+        {
+            <MudSelectItem T="OrderStatus?" Value="@((OrderStatus?)status)">@OrderFlow.Label(status)</MudSelectItem>
+        }
+    </MudSelect>;
+
     protected override async Task OnInitializedAsync() => await LoadAsync();
     private async Task SetQueueAsync(bool needsAction)
     {
         _needsAction = needsAction;
         await SearchAsync();
     }
-    private async Task SearchAsync() { _page = 0; await LoadAsync(); }
+    private async Task SearchAsync()
+    {
+        _page = 0;
+        _activeSearch = _search?.Trim() ?? "";
+        _activeStatus = _status;
+        await LoadAsync();
+    }
+
+    private Task ClearSearchAsync()
+    {
+        _search = "";
+        return SearchAsync();
+    }
+
     private async Task PreviousAsync() { _page--; await LoadAsync(); }
     private async Task NextAsync() { _page++; await LoadAsync(); }
     private async Task LoadAsync()
     {
         _loading = true;
         _error = null;
-        try { _items = await Orders.AdminListAsync(_status, _search, _page, _needsAction); }
+        try
+        {
+            _items = await Orders.AdminListAsync(_activeStatus, _activeSearch, _page, _needsAction, includeNextPageMarker: true);
+            _hasNext = _items.Count > OrderService.AdminPageSize;
+            if (_hasNext)
+                _items.RemoveAt(OrderService.AdminPageSize);
+        }
         catch (Exception ex)
         {
             Logger.LogError(ex, "Unable to load admin orders");
             _items = [];
+            _hasNext = false;
             _error = "دریافت سفارش‌ها ممکن نشد. دوباره تازه‌سازی کنید.";
         }
         finally { _loading = false; }

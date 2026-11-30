@@ -1,20 +1,36 @@
-<div class="grid-toolbar">
+<form class="grid-toolbar" role="search" aria-label="جست‌وجو در جدول" @onsubmit="SubmitSearchAsync" @onsubmit:preventDefault>
     <div class="grid-toolbar__search">
         <MudTextField T="string"
                       Value="@SearchText"
                       ValueChanged="@SearchTextChanged"
-                      Placeholder="جستجو در جدول..."
-                      aria-label="جستجو در جدول"
+                      Label="@SearchLabel"
                       Adornment="Adornment.Start"
                       AdornmentIcon="@Icons.Material.Outlined.Search"
                       Variant="Variant.Outlined"
                       Margin="Margin.Dense"
                       Immediate="true"
-                      DebounceInterval="250"
-                      Clearable="true" />
+                      DebounceInterval="@(SearchRequested.HasDelegate ? 0 : 250)"
+                      Clearable="@(!SearchRequested.HasDelegate)"
+                      Disabled="@Busy"
+                      MaxLength="@SearchMaxLength"
+                      dir="@SearchDirection" />
     </div>
 
+    @if (Criteria is not null)
+    {
+        <div class="grid-toolbar__criteria">@Criteria</div>
+    }
+
     <div class="grid-toolbar__actions">
+        @if (SearchRequested.HasDelegate)
+        {
+            <MudButton ButtonType="ButtonType.Submit" Color="Color.Primary" Variant="Variant.Filled"
+                       StartIcon="@Icons.Material.Outlined.Search" Disabled="@Busy">جست‌وجو</MudButton>
+        }
+        @if (ClearRequested.HasDelegate)
+        {
+            <MudButton Disabled="@(Busy || !CanClear)" OnClick="@ClearRequested">پاک‌کردن جست‌وجو</MudButton>
+        }
         @if (ShowAddButton)
         {
             <MudTooltip Text="افزودن رکورد جدید">
@@ -27,53 +43,77 @@
             </MudTooltip>
         }
 
-        <MudButton Variant="Variant.Outlined"
-                   Color="Color.Default"
-                   StartIcon="@Icons.Material.Outlined.FilterAlt"
-                   OnClick="@FilterRequested">
-            فیلتر
-        </MudButton>
-        <MudButton Variant="Variant.Outlined"
-                   Color="Color.Default"
-                   StartIcon="@Icons.Material.Outlined.ViewColumn"
-                   OnClick="@ColumnsRequested">
-            ستون‌ها
-        </MudButton>
-        <MudTooltip Text="بارگذاری مجدد">
-            <MudIconButton Icon="@Icons.Material.Outlined.Refresh"
-                           Disabled="@Busy"
-                           OnClick="@RefreshRequested"
-                           aria-label="بارگذاری مجدد جدول" />
-        </MudTooltip>
-
-        <MudMenu Label="خروجی Excel"
-                 StartIcon="@Icons.Material.Outlined.TableView"
-                 Color="Color.Success"
-                 Variant="Variant.Filled"
-                 Disabled="@Busy">
-            <MudMenuItem Icon="@Icons.Material.Outlined.Description" OnClick="@ExportCurrentPageRequested">
-                صفحه فعلی
-            </MudMenuItem>
-            <MudMenuItem Icon="@Icons.Material.Outlined.FilterAlt" OnClick="@ExportFilteredRequested">
-                همه داده‌های فیلترشده
-            </MudMenuItem>
-        </MudMenu>
-    </div>
-
-    <div class="grid-toolbar__count" aria-live="polite">
-        <MudIcon Icon="@Icons.Material.Outlined.FormatListNumbered" Size="Size.Small" />
-        <span>تعداد کل: <strong>@TotalCount.ToString("N0")</strong></span>
-        @if (FilteredCount is not null && FilteredCount != TotalCount)
+        @if (FilterRequested.HasDelegate)
         {
-            <span class="grid-toolbar__filtered">فیلترشده: <strong>@FilteredCount.Value.ToString("N0")</strong></span>
+            <MudButton Variant="Variant.Outlined"
+                       Color="Color.Default"
+                       Disabled="@Busy"
+                       StartIcon="@Icons.Material.Outlined.FilterAlt"
+                       OnClick="@FilterRequested">
+                فیلتر
+            </MudButton>
+        }
+        @if (ColumnsRequested.HasDelegate)
+        {
+            <MudButton Variant="Variant.Outlined"
+                       Color="Color.Default"
+                       Disabled="@Busy"
+                       StartIcon="@Icons.Material.Outlined.ViewColumn"
+                       OnClick="@ColumnsRequested">
+                ستون‌ها
+            </MudButton>
+        }
+        @if (RefreshRequested.HasDelegate)
+        {
+            <MudTooltip Text="بارگذاری مجدد">
+                <MudIconButton Icon="@Icons.Material.Outlined.Refresh"
+                               Disabled="@Busy"
+                               OnClick="@RefreshRequested"
+                               aria-label="بارگذاری مجدد جدول" />
+            </MudTooltip>
+        }
+
+        @if (ExportCurrentPageRequested.HasDelegate || ExportFilteredRequested.HasDelegate)
+        {
+            <MudMenu Label="خروجی Excel"
+                     StartIcon="@Icons.Material.Outlined.TableView"
+                     Color="Color.Success"
+                     Variant="Variant.Filled"
+                     Disabled="@Busy">
+                <MudMenuItem Icon="@Icons.Material.Outlined.Description" OnClick="@ExportCurrentPageRequested">
+                    صفحه فعلی
+                </MudMenuItem>
+                <MudMenuItem Icon="@Icons.Material.Outlined.FilterAlt" OnClick="@ExportFilteredRequested">
+                    همه داده‌های فیلترشده
+                </MudMenuItem>
+            </MudMenu>
         }
     </div>
-</div>
+
+    @if (TotalCount is int total)
+    {
+        <div class="grid-toolbar__count" aria-live="polite">
+            <MudIcon Icon="@Icons.Material.Outlined.FormatListNumbered" Size="Size.Small" />
+            <span>تعداد کل: <strong>@total.ToString("N0")</strong></span>
+            @if (FilteredCount is not null && FilteredCount != total)
+            {
+                <span class="grid-toolbar__filtered">فیلترشده: <strong>@FilteredCount.Value.ToString("N0")</strong></span>
+            }
+        </div>
+    }
+</form>
 
 @code {
     [Parameter] public string? SearchText { get; set; }
     [Parameter] public EventCallback<string?> SearchTextChanged { get; set; }
-    [Parameter] public int TotalCount { get; set; }
+    [Parameter] public string SearchLabel { get; set; } = "جست‌وجو در جدول";
+    [Parameter] public string? SearchDirection { get; set; }
+    [Parameter] public int SearchMaxLength { get; set; } = 524288;
+    [Parameter] public EventCallback SearchRequested { get; set; }
+    [Parameter] public EventCallback ClearRequested { get; set; }
+    [Parameter] public bool CanClear { get; set; }
+    [Parameter] public RenderFragment? Criteria { get; set; }
+    [Parameter] public int? TotalCount { get; set; }
     [Parameter] public int? FilteredCount { get; set; }
     [Parameter] public bool ShowAddButton { get; set; }
     [Parameter] public bool Busy { get; set; }
@@ -85,4 +125,5 @@
     [Parameter] public EventCallback<MouseEventArgs> ExportFilteredRequested { get; set; }
 
     private Task HandleAddRequestedAsync(MouseEventArgs args) => AddRequested.InvokeAsync(args);
+    private Task SubmitSearchAsync() => Busy ? Task.CompletedTask : SearchRequested.InvokeAsync();
 }

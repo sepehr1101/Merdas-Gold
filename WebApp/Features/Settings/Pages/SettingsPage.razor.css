@@ -3,25 +3,23 @@
     color: var(--ink);
 }
 
-.settings-note {
-    margin-top: 22px;
-    padding: 15px 18px;
-    display: flex;
+.settings-page .settings-grid .admin-hub-card {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
-    gap: 10px;
-    border: 1px dashed var(--primary-border);
-    border-radius: 15px;
-    background: var(--primary-subtle);
+    gap: var(--admin-space-3);
+    min-height: 0;
+}
+
+.settings-grid .admin-hub-card::after {
+    content: none;
+}
+
+.settings-grid .admin-hub-icon {
+    margin-bottom: 0;
+}
+
+.settings-card-arrow {
+    display: inline-flex;
     color: var(--muted);
-    font-size: 13px;
-}
-
-.settings-note ::deep svg { color: var(--primary); }
-
-@media (max-width: 960px) {
-    .settings-grid .admin-hub-card:last-child { grid-column: 1 / -1; }
-}
-
-@media (max-width: 650px) {
-    .settings-grid .admin-hub-card:last-child { grid-column: auto; }
 }
