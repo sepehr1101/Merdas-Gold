@@ -2,14 +2,51 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using MerdasGold.Features.Orders.Entities;
+using MerdasGold.Features.Persistence;
+using MerdasGold.Features.Sms.Entities;
 using MerdasGold.Features.Sms.Services;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.EntityFrameworkCore;
 using Xunit;
 
 namespace MerdasGold.Tests;
 
 public sealed class SmsProtocolTests
 {
+    [Theory]
+    [InlineData("  MG-۱۲۳  ")]
+    [InlineData("TRACK-123")]
+    [InlineData("٠٩١٢١٢٣٤٥٦٧")]
+    [InlineData("+۹۸ (۹۱۲) ۱۲۳-۴۵۶۷")]
+    [InlineData("00989121234567")]
+    public void HistorySearchFindsTheWholeOrderUsingStoredEventKeys(string search)
+    {
+        var order = new Order { Number = "MG-123", TrackingCode = "TRACK-123" };
+        SmsMessage[] messages =
+        [
+            new() { Id = 1, EventKey = $"order:{order.Id:N}:PendingReview", Mobile = "09121234567" },
+            new() { Id = 2, EventKey = $"order:{order.Id:N}:Shipped", Mobile = "09121234567" },
+            new() { Id = 3, EventKey = $"order:{Guid.NewGuid():N}:Shipped", Mobile = "09129999999", Body = "TRACK-123" }
+        ];
+        var results = SmsSettingsService.SearchHistory(messages.AsQueryable(), new[] { order }.AsQueryable(), search);
+        Assert.Equal(new long[] { 1, 2 }, results.Select(message => message.Id));
+    }
+
+    [Fact]
+    public void HistorySearchTranslatesTheOrderLookupAndPaginationToSqlServer()
+    {
+        var options = new DbContextOptionsBuilder<MerdasGoldDbContext>()
+            .UseSqlServer("Server=localhost;Database=MerdasGoldTest;Integrated Security=true")
+            .Options;
+        using var db = new MerdasGoldDbContext(options);
+        var query = SmsSettingsService.SearchHistory(db.Set<SmsMessage>(), db.Set<Order>(), "TRACK-123")
+            .OrderByDescending(message => message.Id).Skip(50).Take(51);
+        string sql = query.ToQueryString();
+        Assert.Contains("[CustomerOrders]", sql);
+        Assert.Contains("[EventKey]", sql);
+        Assert.Contains("OFFSET", sql);
+    }
+
     [Fact]
     public async Task SendsPerRecipientTextAndConfiguredLineWithHeaderAuthentication()
     {
@@ -19,10 +56,12 @@ public sealed class SmsProtocolTests
         Assert.True(result.Accepted);
         Assert.False(result.Uncertain);
         Assert.Equal(12345L, result.MessageId);
-        Assert.Equal("https://api.sms.ir/v1/send/likeTolike", handler.Url);
+        Assert.Equal(HttpMethod.Post, handler.Method);
+        Assert.Equal("https://api.sms.ir/v1/send/likeToLike", handler.Url);
         Assert.Equal("test-secret", handler.Key);
         using var json = JsonDocument.Parse(handler.Body!);
         Assert.Equal(30001234L, json.RootElement.GetProperty("lineNumber").GetInt64());
+        Assert.Equal(JsonValueKind.Null, json.RootElement.GetProperty("sendDateTime").ValueKind);
         Assert.Equal("09121234567", json.RootElement.GetProperty("mobiles")[0].GetString());
         Assert.Equal("کد ورود: 123456", json.RootElement.GetProperty("messageTexts")[0].GetString());
     }

@@ -37,13 +37,37 @@
             </div>
             <MudText Typo="Typo.body2" Class="mt-3">بررسی اتصال پیامکی ارسال نمی‌کند و فقط دسترسی API را بررسی می‌کند.</MudText>
         </MudPaper>
+        <MudPaper Outlined="true" Elevation="0" Class="pa-4 mb-4">
+            <MudText Typo="Typo.h6">ارسال آزمایشی</MudText>
+            <MudText Typo="Typo.body2" Class="mb-3">یک پیامک واقعی با کلید و سرشماره ذخیره‌شده ارسال می‌شود. می‌توانید این کار را پیش از فعال‌سازی ارسال خودکار انجام دهید.</MudText>
+            <div class="sms-actions">
+                <MudTextField T="string" @bind-Value="_testMobile" Label="شماره موبایل گیرنده" Variant="Variant.Outlined"
+                              Immediate="true" MaxLength="13" dir="ltr" Disabled="_busy" InputMode="InputMode.tel" autocomplete="off" />
+                <MudButton Variant="Variant.Outlined" Color="Color.Primary"
+                           Disabled="@(_busy || string.IsNullOrWhiteSpace(_testMobile))" OnClick="SendTestAsync">ارسال پیامک آزمایشی</MudButton>
+            </div>
+            @if (_testNotice is not null)
+            {
+                <MudAlert Severity="_testSeverity" Class="mt-3" role="status">@_testNotice</MudAlert>
+            }
+        </MudPaper>
         <MudPaper Outlined="true" Elevation="0" Class="pa-4">
             <div class="sms-actions mb-3">
-                <MudText Typo="Typo.h6">آخرین ۵۰ پیامک فروش</MudText>
+                <MudText Typo="Typo.h6">تاریخچه پیامک‌های فروش</MudText>
                 <MudButton Disabled="_busy" OnClick="RefreshAsync" StartIcon="@Icons.Material.Outlined.Refresh">به‌روزرسانی</MudButton>
             </div>
+            <form class="sms-actions mb-3" @onsubmit="SearchAsync" @onsubmit:preventDefault>
+                <div class="sms-search-field">
+                    <MudTextField T="string" @bind-Value="_search" Label="موبایل گیرنده، شماره سفارش یا کد رهگیری مرسوله"
+                                  Variant="Variant.Outlined" Immediate="true" MaxLength="100" dir="ltr" Disabled="_busy" />
+                </div>
+                <MudButton ButtonType="ButtonType.Submit" Color="Color.Primary" Variant="Variant.Filled"
+                           StartIcon="@Icons.Material.Outlined.Search" Disabled="_busy">جست‌وجو</MudButton>
+                <MudButton Disabled="@(_busy || (string.IsNullOrEmpty(_search) && _activeSearch.Length == 0))"
+                           OnClick="ClearSearchAsync">پاک‌کردن جست‌وجو</MudButton>
+            </form>
             <MudText Typo="Typo.body2" Class="mb-3">پذیرش سرویس به معنی تحویل به گوشی نیست. پیامک‌های با نتیجه نامشخص خودکار تکرار نمی‌شوند. کدهای ورود در این فهرست ذخیره نمی‌شوند.</MudText>
-            <MudTable Items="_history" Dense="true" Hover="true" Elevation="0" Breakpoint="Breakpoint.Sm">
+            <MudTable Items="_history.Messages" Dense="true" Hover="true" Elevation="0" Breakpoint="Breakpoint.Sm">
                 <HeaderContent>
                     <MudTh>زمان</MudTh><MudTh>موبایل</MudTh><MudTh>پیام</MudTh><MudTh>وضعیت</MudTh><MudTh>شناسه سرویس / سرشماره</MudTh>
                 </HeaderContent>
@@ -54,22 +78,38 @@
                     <MudTd DataLabel="وضعیت">@StateLabel(context.State)<br />@context.Result</MudTd>
                     <MudTd DataLabel="شناسه سرویس / سرشماره"><span dir="ltr">@(context.ProviderMessageId?.ToString() ?? "—") / @context.SenderLine</span></MudTd>
                 </RowTemplate>
-                <NoRecordsContent><MudText>هنوز پیامک فروشی در صف ثبت نشده است.</MudText></NoRecordsContent>
+                <NoRecordsContent>
+                    <MudText>@(_activeSearch.Length == 0 ? "هنوز پیامک فروشی ثبت نشده است." : "پیامکی با این مشخصات پیدا نشد.")</MudText>
+                </NoRecordsContent>
             </MudTable>
+            @if (_historyPage > 0 || _history.HasNext)
+            {
+                <div class="sms-actions mt-3">
+                    <MudButton Disabled="@(_busy || _historyPage == 0)" OnClick="PreviousPageAsync">صفحه قبل</MudButton>
+                    <MudText Typo="Typo.body2">صفحه @(_historyPage + 1)</MudText>
+                    <MudButton Disabled="@(_busy || !_history.HasNext)" OnClick="NextPageAsync">صفحه بعد</MudButton>
+                </div>
+            }
         </MudPaper>
     }
 </section>
 
 @code {
     private SmsSettings? _settings;
-    private List<SmsMessage> _history = [];
+    private SmsHistoryPage _history = new([], false);
+    private int _historyPage;
+    private string _search = "";
+    private string _activeSearch = "";
     private string _key = "";
+    private string _testMobile = "";
+    private string? _testNotice;
+    private Severity _testSeverity;
     private string? _notice;
     private bool _busy, _error;
     protected override async Task OnInitializedAsync() => await RunAsync(async () =>
     {
         _settings = await Service.LoadAsync();
-        _history = await Service.HistoryAsync();
+        await LoadHistoryAsync("", 0);
     });
     private async Task SaveAsync() => await RunAsync(async () =>
     {
@@ -84,7 +124,38 @@
         _error = !connected;
         _notice = connected ? "اتصال API برقرار است؛ سرشماره و تحویل پیامک باید در sms.ir بررسی شود." : "اتصال تأیید نشد؛ کلید API، اعتبار و دسترسی سرویس را بررسی کنید.";
     });
-    private async Task RefreshAsync() => await RunAsync(async () => _history = await Service.HistoryAsync());
+    private async Task SendTestAsync() => await RunAsync(async () =>
+    {
+        _testNotice = null;
+        try
+        {
+            SmsGatewayResult result = await Service.SendTestAsync(_testMobile);
+            _testSeverity = result.Accepted ? Severity.Success : result.Uncertain ? Severity.Warning : Severity.Error;
+            _testNotice = result.MessageId is long id ? $"{result.Note} شناسه پیامک {id}" : result.Note;
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException)
+        {
+            _testSeverity = Severity.Error;
+            _testNotice = error.Message;
+        }
+    });
+    private Task SearchAsync() => RunAsync(() => LoadHistoryAsync(_search?.Trim() ?? "", 0));
+    private Task ClearSearchAsync() => RunAsync(async () =>
+    {
+        await LoadHistoryAsync("", 0);
+        _search = "";
+    });
+    private Task RefreshAsync() => RunAsync(() => LoadHistoryAsync(_activeSearch, _historyPage));
+    private Task PreviousPageAsync() => RunAsync(() => LoadHistoryAsync(_activeSearch, _historyPage - 1));
+    private Task NextPageAsync() => RunAsync(() => LoadHistoryAsync(_activeSearch, _historyPage + 1));
+
+    private async Task LoadHistoryAsync(string search, int page)
+    {
+        _history = await Service.HistoryAsync(search, page);
+        _activeSearch = search;
+        _historyPage = page;
+    }
+
     private async Task RunAsync(Func<Task> action)
     {
         if (_busy) return;

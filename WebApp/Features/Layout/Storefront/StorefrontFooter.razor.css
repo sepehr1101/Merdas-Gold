@@ -43,6 +43,22 @@
 .footer-top a:hover { color: #fff; }
 .footer-top .contact a { color: #fff; font-size: 16px; }
 
+.footer-top .footer-trust-seal {
+    display: inline-block;
+    margin: 16px 0 0;
+    padding: 8px;
+    border-radius: 10px;
+    background: #fff;
+}
+
+.footer-trust-seal img {
+    display: block;
+    width: 100px;
+    height: 100px;
+    object-fit: contain;
+    cursor: pointer;
+}
+
 .footer-bottom {
     min-height: 58px;
     display: flex;

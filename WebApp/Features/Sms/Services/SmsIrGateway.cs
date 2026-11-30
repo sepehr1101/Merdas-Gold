@@ -17,10 +17,15 @@ public sealed class SmsIrGateway(IHttpClientFactory clients)
             throw new ArgumentException("سرشماره پیامک معتبر نیست.");
         if (string.IsNullOrWhiteSpace(item.Message) || item.Message.Length > 2000)
             throw new ArgumentException("متن پیامک باید بین ۱ تا ۲۰۰۰ نویسه باشد.");
-        // Same like-to-like protocol as Afje-Village: each recipient owns its message.
-        using var request = new HttpRequestMessage(HttpMethod.Post, "send/likeTolike");
+        using var request = new HttpRequestMessage(HttpMethod.Post, "send/likeToLike");
         request.Headers.Add("x-api-key", apiKey);
-        request.Content = JsonContent.Create(new { lineNumber = line, messageTexts = new[] { item.Message }, mobiles = new[] { mobile } });
+        request.Content = JsonContent.Create(new
+        {
+            lineNumber = line,
+            messageTexts = new[] { item.Message },
+            mobiles = new[] { mobile },
+            sendDateTime = (int?)null
+        });
         try
         {
             using var client = clients.CreateClient("sms-ir");

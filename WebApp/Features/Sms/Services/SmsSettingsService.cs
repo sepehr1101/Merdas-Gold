@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using MerdasGold.Features.Customers.Services;
 using MerdasGold.Features.OperationLogs.Entities;
+using MerdasGold.Features.Orders.Entities;
 using MerdasGold.Features.Persistence;
 using MerdasGold.Features.Sms.Entities;
 using Microsoft.AspNetCore.DataProtection;
@@ -24,6 +25,8 @@ public sealed class SmsSecretStore(IDataProtectionProvider protection)
         catch (CryptographicException) { throw new InvalidOperationException("کلید API قابل بازیابی نیست؛ آن را دوباره در تنظیمات ثبت کنید."); }
     }
 }
+
+public sealed record SmsHistoryPage(IReadOnlyList<SmsMessage> Messages, bool HasNext);
 
 public sealed class SmsSettingsService(IDbContextFactory<MerdasGoldDbContext> factory, CustomerSession session,
     SmsSecretStore secrets, SmsIrGateway gateway)
@@ -65,10 +68,54 @@ public sealed class SmsSettingsService(IDbContextFactory<MerdasGoldDbContext> fa
         return await gateway.CheckConnectionAsync(secrets.Unprotect(key));
     }
 
-    public async Task<List<SmsMessage>> HistoryAsync()
+    public async Task<SmsGatewayResult> SendTestAsync(string mobile)
     {
         await session.RequireAdminAsync();
         await using var db = await factory.CreateDbContextAsync();
-        return await db.Set<SmsMessage>().AsNoTracking().OrderByDescending(x => x.Id).Take(50).ToListAsync();
+        SmsSettings settings = await db.Set<SmsSettings>().AsNoTracking().SingleAsync();
+        if (settings.ProtectedApiKey.Length == 0 || settings.SenderLine.Length == 0)
+            throw new ArgumentException("ابتدا کلید API و سرشماره را ذخیره کنید.");
+
+        return await gateway.SendAsync(secrets.Unprotect(settings.ProtectedApiKey), settings.SenderLine,
+            new(mobile, "مرداس گلد\nاین پیامک برای آزمایش ارسال از پنل مدیریت است."));
+    }
+
+    private const int HistoryPageSize = 50;
+
+    public async Task<SmsHistoryPage> HistoryAsync(string? search = null, int page = 0)
+    {
+        await session.RequireAdminAsync();
+        await using var db = await factory.CreateDbContextAsync();
+        List<SmsMessage> messages = await SearchHistory(db.Set<SmsMessage>().AsNoTracking(), db.Set<Order>(), search)
+            .OrderByDescending(x => x.Id)
+            .Skip(page * HistoryPageSize)
+            .Take(HistoryPageSize + 1)
+            .ToListAsync();
+        bool hasNext = messages.Count > HistoryPageSize;
+        if (hasNext)
+            messages.RemoveAt(HistoryPageSize);
+        return new(messages, hasNext);
+    }
+
+    internal static IQueryable<SmsMessage> SearchHistory(IQueryable<SmsMessage> messages, IQueryable<Order> orders, string? search)
+    {
+        if (string.IsNullOrWhiteSpace(search))
+            return messages;
+
+        string term = search.Trim();
+        string normalized = CustomerOtpService.NormalizeDigits(term);
+        string phone = string.Concat(normalized.Where(c => !char.IsWhiteSpace(c) && c is not '-' and not '(' and not ')'));
+        if (phone.StartsWith("+98", StringComparison.Ordinal))
+            phone = "0" + phone[3..];
+        else if (phone.StartsWith("0098", StringComparison.Ordinal))
+            phone = "0" + phone[4..];
+        else if (phone.Length == 12 && phone.StartsWith("989", StringComparison.Ordinal))
+            phone = "0" + phone[2..];
+
+        // The persisted event key starts with "order:{id:N}:" for every order status.
+        IQueryable<Order> matchingOrders = orders.Where(order => order.Number == normalized
+            || order.TrackingCode == term || order.TrackingCode == normalized);
+        return messages.Where(message => message.Mobile == phone || matchingOrders.Any(order =>
+            message.EventKey.StartsWith("order:" + order.Id.ToString().Replace("-", "").ToLower() + ":")));
     }
 }

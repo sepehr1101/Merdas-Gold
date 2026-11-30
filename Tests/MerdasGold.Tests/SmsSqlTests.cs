@@ -1,5 +1,6 @@
 using System.Net;
 using System.Security.Claims;
+using System.Text.Json;
 using MerdasGold.Features.Authentication.Entities;
 using MerdasGold.Features.Customers;
 using MerdasGold.Features.Customers.Services;
@@ -192,6 +193,78 @@ public sealed class SmsSqlTests
         Assert.Equal("replacement-key", fixture.Secrets.Unprotect((await db.Set<SmsSettings>().AsNoTracking().SingleAsync()).ProtectedApiKey));
         await Assert.ThrowsAsync<InvalidOperationException>(() => new SmsIrProvider(fixture.Factory, fixture.Secrets, fixture.Gateway).Send("09121234567", "OTP"));
         Assert.Equal(1, fixture.Http.Calls);
+    }
+
+    [CommerceSqlFact]
+    public async Task AdminCanTestSavedCredentialsBeforeEnablingAutomaticSms()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var admin = fixture.Admin();
+        var settings = await admin.LoadAsync();
+        settings.Enabled = false;
+        settings.SenderLine = "";
+        await admin.SaveAsync(settings, null);
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => fixture.Admin(false).SendTestAsync("09121234567"));
+        await Assert.ThrowsAsync<ArgumentException>(() => admin.SendTestAsync("09121234567"));
+
+        settings = await admin.LoadAsync();
+        settings.SenderLine = "30009999";
+        await admin.SaveAsync(settings, "replacement-key");
+        await Assert.ThrowsAsync<ArgumentException>(() => admin.SendTestAsync("invalid"));
+        Assert.Equal(0, fixture.Http.Calls);
+
+        SmsGatewayResult result = await admin.SendTestAsync("+989121234567");
+        Assert.True(result.Accepted);
+        Assert.Equal(123L, result.MessageId);
+        Assert.Equal(1, fixture.Http.Calls);
+        Assert.Equal("replacement-key", fixture.Http.Key);
+        using JsonDocument payload = JsonDocument.Parse(fixture.Http.Body);
+        Assert.Equal(30009999L, payload.RootElement.GetProperty("lineNumber").GetInt64());
+        Assert.Equal("09121234567", payload.RootElement.GetProperty("mobiles")[0].GetString());
+        Assert.Contains("آزمایش", payload.RootElement.GetProperty("messageTexts")[0].GetString());
+
+        Assert.False((await admin.LoadAsync()).Enabled);
+        Assert.Empty((await admin.HistoryAsync()).Messages);
+    }
+
+    [CommerceSqlFact]
+    public async Task HistoryFiltersBeforePaginationAndFindsAllStatusesByTrackingCode()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        await using var db = fixture.Factory.CreateDbContext();
+        var order = new Order { CustomerId = "customer", Number = "MG-123", TrackingCode = "TRACK-123" };
+        db.Add(order);
+        await SalesSmsQueue.CaptureAsync(db, order);
+        order.Status = OrderStatus.Shipped;
+        await SalesSmsQueue.CaptureAsync(db, order);
+        await db.SaveChangesAsync();
+
+        db.AddRange(Enumerable.Range(1, 51).Select(id => new SmsMessage
+        {
+            EventKey = $"other:{id}", Mobile = "09129999999", Body = "Other order"
+        }));
+        await db.SaveChangesAsync();
+
+        var admin = fixture.Admin();
+        SmsHistoryPage latest = await admin.HistoryAsync();
+        Assert.Equal(50, latest.Messages.Count);
+        Assert.True(latest.HasNext);
+        var next = await admin.HistoryAsync(page: 1);
+        Assert.Equal(3, next.Messages.Count);
+        Assert.False(next.HasNext);
+
+        foreach (string search in new[] { "MG-123", "TRACK-123", "+۹۸ ۹۱۲ ۱۲۳ ۴۵۶۷" })
+        {
+            var history = await admin.HistoryAsync(search);
+            Assert.Collection(history.Messages,
+                message => Assert.EndsWith(":Shipped", message.EventKey),
+                message => Assert.EndsWith(":PendingReview", message.EventKey));
+            Assert.False(history.HasNext);
+        }
+
+        Assert.Empty((await admin.HistoryAsync("TRACK-999")).Messages);
+        Assert.Equal(0, fixture.Http.Calls);
     }
 
     [CommerceSqlFact]
